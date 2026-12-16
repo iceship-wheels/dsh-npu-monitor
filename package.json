@@ -1,0 +1,45 @@
+{
+  "name": "@local/npu-monitor",
+  "version": "0.9.2",
+  "private": true,
+  "description": "An on-demand Ascend NPU dashboard for DSH: per-chip AICore and HBM usage, plus SGLang /server_info, /metrics and /flush_cache probes over SSH.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iceship-wheels/dsh-npu-monitor.git"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "npu",
+    "ascend",
+    "npu-smi",
+    "sglang",
+    "dashboard"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "nodes.json",
+    "nodes.example.json",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

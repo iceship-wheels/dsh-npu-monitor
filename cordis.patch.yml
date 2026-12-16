@@ -1,0 +1,3 @@
+- insert:
+    - id: npu-monitor
+      name: '@local/npu-monitor'

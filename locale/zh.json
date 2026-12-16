@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "NPU 占用监控",
+    "description": "在独立看板中查看已配置节点的 AICore 与 HBM 占用。点击开启后经 SSH 采集，10 分钟自动停止；节点在 nodes.json 中配置。"
+  }
+}

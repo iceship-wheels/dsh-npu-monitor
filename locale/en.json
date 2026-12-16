@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "NPU usage",
+    "description": "A standalone dashboard for AICore and HBM usage on your configured nodes. Start it on demand; it stops after ten minutes. Add nodes in nodes.json."
+  }
+}

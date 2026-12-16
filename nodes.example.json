@@ -1,0 +1,30 @@
+[
+  {
+    "id": "node-1",
+    "label": "192.0.2.10",
+    "ssh": "npu-1",
+    "cluster": "a3",
+    "command": "timeout 10 npu-smi info"
+  },
+  {
+    "id": "node-2",
+    "label": "192.0.2.11",
+    "ssh": "npu-2",
+    "cluster": "a3",
+    "command": "timeout 10 npu-smi info"
+  },
+  {
+    "id": "node-3",
+    "label": "198.51.100.5",
+    "ssh": "npu-3",
+    "cluster": "a5",
+    "command": "timeout 10 npu-smi info"
+  },
+  {
+    "id": "node-4",
+    "label": "198.51.100.6",
+    "ssh": "npu-4",
+    "cluster": "a5",
+    "command": "timeout 10 npu-smi info"
+  }
+]

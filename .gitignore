@@ -1,0 +1,23 @@
+# Real node inventory: machine names, LAN IPs and SSH aliases stay local.
+# Copy nodes.example.json to nodes.json and fill in your own hosts.
+nodes.json
+
+# Local overrides and secrets
+*.local.json
+secrets.json
+.env
+.env.*
+
+# Tooling / build output
+node_modules/
+dist/
+*.log
+
+# Scratch files
+tmp/
+.screenshots/
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
