@@ -3,10 +3,10 @@
  *
  * Collects Ascend NPU utilization from the configured SSH aliases only when the
  * browser asks for a snapshot. There is no timer and no background polling here:
- * the client owns the ten-minute tiered monitoring lease, so once it stops or the page
+ * the client owns the ten-minute 8-second polling lease, so once it stops or the page
  * closes, this process runs nothing.
  *
- * Route: GET /api/npu-monitor/snapshot
+ * Route: GET /api/npu-monitor/snapshot[?node=<id>]
  *        GET /api/npu-monitor/server-info?ip=<host>&port=<port>
  * Nodes: nodes.json beside this file (read on every request, so adding a node
  *        needs no restart).
@@ -110,7 +110,7 @@ function buildMetricsCommand(ip, port) {
   ].join('; ')
 }
 
-/** Request-time cache (no timer): occupancy polls every 2s, models every 10s. */
+/** Request-time model cache (no timer); occupancy snapshots are never cached here. */
 const modelsCache = new Map()
 
 /**
@@ -987,10 +987,27 @@ function summariseCard0(state) {
 
 // ---------------------------------------------------------------- route
 
-async function snapshot(signal) {
+function parseNodeIds(value) {
+  if (value === null || value === undefined) return null
+  return String(value)
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item !== '')
+}
+
+async function snapshot(signal, nodeId, nodeIds) {
   const { nodes, warning } = await readNodes()
+  const allNodeIds = nodes.map((node) => node.id)
+  const selected = Array.isArray(nodeIds)
+    ? nodes.filter((node) => nodeIds.includes(node.id))
+    : nodeId === null || nodeId === undefined || nodeId === ''
+      ? nodes
+      : nodes.filter((node) => node.id === String(nodeId))
+  if (selected.length === 0 && nodeId) {
+    return { ok: false, error: `nodes.json 中不存在节点 ${nodeId}` }
+  }
   const hosts = await Promise.all(
-    nodes.map(async (node) => ({
+    selected.map(async (node) => ({
       id: node.id,
       label: node.label,
       ssh: node.ssh,
@@ -1010,7 +1027,7 @@ async function snapshot(signal) {
     if (host.ok) group.ok += 1
     else group.failed += 1
   }
-  return { ok: true, now: new Date().toISOString(), hosts, clusters, nodesWarning: warning }
+  return { ok: true, now: new Date().toISOString(), hosts, clusters, allNodeIds, nodesWarning: warning }
 }
 
 /**
@@ -1300,7 +1317,11 @@ function nodeHandler(request, response) {
         )
       : url.pathname === METRICS_ROUTE
         ? metrics(controller.signal, url.searchParams.get('ip'), url.searchParams.get('port'))
-        : snapshot(controller.signal)
+        : snapshot(
+            controller.signal,
+            url.searchParams.get('node'),
+            parseNodeIds(url.searchParams.get('nodes')),
+          )
   work
     .then((body) => {
       if (response.writableEnded) return
@@ -1331,7 +1352,12 @@ export function apply(ctx) {
       requestBody: 'buffered',
       fetch: async (request) => {
         try {
-          return jsonResponse(await snapshot(request.signal))
+          const url = new URL(request.url, 'http://npu-monitor.local')
+          return jsonResponse(await snapshot(
+            request.signal,
+            url.searchParams.get('node'),
+            parseNodeIds(url.searchParams.get('nodes')),
+          ))
         } catch (error) {
           return jsonResponse({ ok: false, error: `采集失败：${messageOf(error)}` }, 500)
         }

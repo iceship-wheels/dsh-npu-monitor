@@ -1,12 +1,11 @@
 /**
  * @local/npu-monitor — Client half.
  *
- * A standalone dashboard in the layout's root-scoped `main` slot. Its matching
- * `sidebar.panellist` launcher opens the page, while the content itself never
- * occupies either sidebar. The page polls the host half only while the user
- * keeps a ten-minute monitoring session open: 2s for the first minute, 4s to
- * 5min, 8s to 10min, then stop. The lease survives main-panel unmounts;
- * Stop, timeout, and plugin disposal cancel every request and timer.
+ * A standalone dashboard in the layout's root-scoped `main` slot. Opening the
+ * page immediately collects every node and gives each card its own ten-minute
+ * polling lease. A card is polled every 8s until its lease expires; refreshing
+ * one card renews only that card. The leases survive main-panel unmounts;
+ * expiry and plugin disposal cancel the corresponding requests and timers.
  */
 window.__ModuleLoader__.load({
   id: '@local/npu-monitor',
@@ -29,26 +28,18 @@ window.__ModuleLoader__.load({
     const TARGET_RECENT_LIMIT = 8
     const TARGET_RECENT_KEY = 'npu-monitor:target-recents'
     const ADMIN_KEY_RECENT_KEY = 'npu-monitor:admin-key-recents'
+    // Per-card lease deadlines and the last snapshot, so a client-plugin reload
+    // or a full page refresh resumes the remaining leases instead of restarting
+    // everyone's ten-minute window.
+    const LEASE_STORAGE_KEY = 'npu-monitor:leases'
     const LEASE_MS = 10 * 60 * 1000
-    // Tiered cadence: 2s during the first minute, 4s to 5min, 8s to 10min.
-    const POLL_TIERS = [
-      { until: 60 * 1000, ms: 2000 },
-      { until: 5 * 60 * 1000, ms: 4000 },
-      { until: Infinity, ms: 8000 },
-    ]
-    function pollMsAt(elapsed) {
-      for (const tier of POLL_TIERS) if (elapsed < tier.until) return tier.ms
-      return POLL_TIERS[POLL_TIERS.length - 1].ms
-    }
+    // Startup always fetches immediately; subsequent polls use the slowest rate.
+    const POLL_MS = 8000
     const FETCH_TIMEOUT_MS = 20000
     const ROUTE = 'api/npu-monitor/snapshot'
     const METRICS_ROUTE = 'api/npu-monitor/metrics'
     /** A /metrics exposition is long; show this many lines, then a count. */
     const METRICS_MAX_LINES = 160
-    // The auto-start switch is a browser preference, so it survives reloads
-    // without touching the profile configuration.
-    const AUTO_START_KEY = 'npu-monitor:auto-start'
-
     const ERROR_KEYS = {
       E_SPAWN: 'errSpawn',
       E_TIMEOUT: 'errTimeout',
@@ -60,18 +51,15 @@ window.__ModuleLoader__.load({
 
     const EN = {
       title: 'NPU usage',
-      autoStart: 'Start scanning on open',
-      autoStartTitle: 'Start a monitoring session automatically whenever this page is opened',
-      start: 'Start monitoring',
-      restart: 'Restart',
       stop: 'Stop',
-      startTitle: 'Start a 10-minute monitoring session',
-      refreshTitle: 'Refresh now and restart the 10-minute timer',
-      refreshWithTime: 'Refresh · {time}',
+      refreshingNode: 'Refreshing…',
+      refreshNodeTitle: 'Refresh {host} only and restart its 10-minute timer',
+      retry: 'Retry',
+      retryTitle: 'Retry collection',
       started: 'Monitoring',
       loading: 'Collecting…',
       stoppedManual: 'Stopped manually',
-      stoppedTimeout: 'Stopped automatically after 10 minutes',
+      stoppedTimeout: 'Stopped automatically after 10 minutes without activity',
       copyPid: 'Copy PID',
       copied: 'Copied',
       uptime: 'up {time}',
@@ -200,18 +188,15 @@ window.__ModuleLoader__.load({
 
     const ZH = {
       title: 'NPU 占用',
-      autoStart: '打开时自动扫描',
-      autoStartTitle: '每次进入本页面时自动开启一次监控',
-      start: '开启监控',
-      restart: '重新开启',
       stop: '停止',
-      startTitle: '开启一轮 10 分钟监控',
-      refreshTitle: '立即刷新并重置 10 分钟计时',
-      refreshWithTime: '刷新 · {time}',
+      refreshingNode: '刷新中…',
+      refreshNodeTitle: '只刷新 {host} 并重置该卡片的 10 分钟计时',
+      retry: '重试',
+      retryTitle: '重新采集',
       started: '监控中',
       loading: '正在采集…',
       stoppedManual: '已手动停止',
-      stoppedTimeout: '10 分钟到，已自动停止',
+      stoppedTimeout: '10 分钟无操作，已自动停止',
       copyPid: '复制 PID',
       copied: '已复制',
       uptime: '已运行 {time}',
@@ -339,34 +324,12 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.npu-mon { box-sizing: border-box; display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; padding: clamp(14px, 2vw, 26px) clamp(16px, 3vw, 40px) 0; color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size-secondary, 13px); line-height: 1.45; --npu-blue: oklch(66% 0.08 250); --npu-blue-deep: oklch(48% 0.1 250); --npu-blue-hover: oklch(54% 0.1 250); --npu-on-blue: oklch(96% 0.01 250); --npu-green: oklch(65% 0.09 150); --npu-red: oklch(60% 0.12 25); --npu-metric-lo: oklch(45% 0.06 250); --npu-metric-hi: oklch(40% 0.12 250); --npu-knob: oklch(97% 0.005 250); --npu-head-h: 32px; }
+.npu-mon { box-sizing: border-box; display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; padding: clamp(14px, 2vw, 26px) clamp(16px, 3vw, 40px) 0; color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size-secondary, 13px); line-height: 1.45; --npu-blue: oklch(66% 0.08 250); --npu-blue-deep: oklch(48% 0.1 250); --npu-blue-hover: oklch(54% 0.1 250); --npu-on-blue: oklch(96% 0.01 250); --npu-green: oklch(65% 0.09 150); --npu-red: oklch(60% 0.12 25); --npu-metric-lo: oklch(45% 0.06 250); --npu-metric-hi: oklch(40% 0.12 250); --npu-head-h: 32px; }
 body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-metric-hi: oklch(80% 0.1 250); }
 .npu-mon *, .npu-mon *::before { box-sizing: border-box; }
-/* One header row: page title on the left, live controls and the auto-start
-   switch on the right. Every item is one 32px control row. */
+/* The page header stays quiet; refresh actions live on their node cards. */
 .npu-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; width: 100%; max-width: 1440px; min-height: var(--npu-head-h); margin: 0 auto; padding-bottom: 14px; }
-.npu-title { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--dsw-alias-label-primary); font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) + 1px); font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
-.npu-actions { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
-.npu-group { flex: none; display: inline-flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
-/* The single session button: one control for start / countdown / stop. */
-.npu-action { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: var(--npu-head-h); padding: 5px 14px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px); background: var(--dsw-alias-button-elevated-fill); color: var(--dsw-alias-label-primary); font: inherit; font-size: inherit; line-height: 1.3; cursor: pointer; font-variant-numeric: tabular-nums; }
-.npu-action:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.npu-action:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
-.npu-action.primary { background: var(--npu-blue-deep); border-color: transparent; color: var(--npu-on-blue); }
-.npu-action.primary:hover { background: var(--npu-blue-hover); }
-.npu-action.running > .npu-dot { width: 6px; height: 6px; }
-.npu-action-text { white-space: nowrap; }
-.npu-sep { flex: none; width: 1px; height: 18px; background: var(--dsw-alias-border-l2); }
-.npu-switch { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: var(--npu-head-h); padding: 0 2px 0 0; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: inherit; line-height: 1.3; white-space: nowrap; cursor: pointer; }
-.npu-switch:hover { color: var(--dsw-alias-label-primary); }
-.npu-switch-track { flex: none; position: relative; width: 30px; height: 18px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; background: var(--dsw-alias-interactive-bg-hover); transition: background .16s ease, border-color .16s ease; }
-.npu-switch-track > i { position: absolute; top: 2px; left: 2px; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--dsw-alias-label-secondary); transition: transform .16s ease, background .16s ease; }
-.npu-switch[aria-checked="true"] .npu-switch-track { background: var(--npu-blue-deep); border-color: transparent; }
-.npu-switch[aria-checked="true"] .npu-switch-track > i { transform: translateX(12px); background: var(--npu-knob); }
-.npu-switch:hover .npu-switch-track { border-color: var(--npu-blue); }
-.npu-switch:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; border-radius: 6px; }
-.npu-switch-text { min-width: 0; overflow-wrap: anywhere; }
-@media (prefers-reduced-motion: reduce) { .npu-switch-track, .npu-switch-track > i { transition: none; } }
+.npu-title { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--dsw-alias-label-primary); font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) + 2px); font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .npu-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-button-elevated-fill); color: var(--dsw-alias-label-primary); border-radius: var(--dsw-radius-md, 8px); padding: 5px 12px; font: inherit; font-size: inherit; line-height: 1.3; cursor: pointer; }
 .npu-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .npu-btn.primary { background: var(--npu-blue-deep); border-color: transparent; color: var(--npu-on-blue); }
@@ -379,30 +342,51 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
 .npu-warn { margin: 0 auto 10px; max-width: 1440px; color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 70%, var(--dsw-alias-label-secondary)); }
 .npu-err { color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
 .npu-global-err { width: 100%; max-width: 1440px; margin: -8px auto 12px; }
+.npu-global-err { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.npu-error-retry { flex: none; }
+.npu-session-state { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .npu-loading { padding: 18px 2px; color: var(--dsw-alias-label-secondary); }
-.npu-scan { flex: none; position: relative; width: 100%; max-width: 1440px; height: 6px; margin: 0 auto; border-radius: 3px; overflow: hidden; background: color-mix(in oklch, var(--npu-blue) 24%, var(--dsw-alias-bg-layer-1)); }
-.npu-scan > b { position: absolute; top: 0; bottom: 0; width: 96px; border-radius: 3px; background: linear-gradient(90deg, color-mix(in oklch, var(--npu-blue) 60%, transparent), var(--npu-blue-deep)); box-shadow: 0 0 8px color-mix(in oklch, var(--npu-blue) 60%, transparent); animation: npu-sweep 2s linear infinite; }
-@keyframes npu-sweep { from { left: -96px; } to { left: 100%; } }
-@media (prefers-reduced-motion: reduce) { .npu-scan > b { animation: none; left: 0; width: 100%; opacity: .45; } }
-.npu-hosts { display: flex; flex-direction: column; gap: 18px; }
+.npu-hosts { display: flex; flex-direction: column; gap: 16px; }
 .npu-cluster { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .npu-cluster-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding-bottom: 6px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
 .npu-cluster-name { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
 .npu-cluster-state { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
+.npu-cluster-state.online { color: var(--dsw-alias-state-success-primary, oklch(45% 0.1 150)); }
 .npu-cluster-state.warn { color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 70%, var(--dsw-alias-label-secondary)); }
-.npu-cluster-hosts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); align-items: start; gap: 16px; }
+.npu-cluster-hosts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); align-items: start; gap: 14px; }
 .npu-cluster-hint { padding: 10px 12px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); color: var(--dsw-alias-label-secondary); }
 .npu-cluster.offline .npu-cluster-name { opacity: .7; }
-.npu-host { min-width: 0; display: flex; flex-direction: column; gap: 16px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); background: var(--dsw-alias-card-fill); padding: clamp(14px, 2vw, 22px); }
-.npu-host-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; min-width: 0; }
+.npu-host { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 14px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); background: var(--dsw-alias-card-fill); padding: clamp(12px, 1.6vw, 18px); }
+.npu-host.loading::after {
+  content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px;
+  background: conic-gradient(from var(--npu-angle, 0deg),
+    transparent 0deg,
+    transparent 275deg,
+    color-mix(in oklch, var(--npu-blue) 35%, transparent) 315deg,
+    var(--npu-blue) 350deg,
+    var(--npu-blue-deep) 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: npu-trace var(--npu-refresh-duration, 2400ms) linear infinite;
+}
+.npu-host.refreshing::after { animation-duration: 1150ms; }
+.npu-host-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
 .npu-host-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .npu-name { min-width: 0; font-size: calc(var(--dsh-content-font-size, 15px) + 1px); font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.npu-host-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
 .npu-metrics { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
-.npu-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(16px, 1fr)); align-items: end; gap: clamp(4px, .8vw, 10px); min-width: 0; padding-top: 4px; }
+.npu-node-refresh { width: 30px; min-height: 30px; padding: 0; border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
+.npu-node-refresh:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.npu-node-refresh svg { display: block; width: 15px; height: 15px; }
+.npu-node-refresh:disabled { cursor: progress; opacity: .65; }
+.npu-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(16px, 1fr)); align-items: end; gap: clamp(4px, .7vw, 8px); min-width: 0; padding-top: 2px; }
 .npu-chip { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .npu-chip-id { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.2; text-align: center; font-variant-numeric: tabular-nums; }
 .npu-chip:hover .npu-chip-id { color: var(--dsw-alias-label-primary); }
-.npu-track { position: relative; height: clamp(72px, 12vh, 120px); background: var(--dsw-alias-interactive-bg-hover); border-radius: 5px 5px 3px 3px; overflow: hidden; }
+.npu-track { position: relative; height: clamp(64px, 9vh, 96px); background: color-mix(in oklch, var(--dsw-alias-border-l2) 38%, var(--dsw-alias-card-fill)); border-radius: 5px 5px 3px 3px; overflow: hidden; }
 .npu-track > i { position: absolute; left: 0; right: 0; bottom: 0; display: block; border-radius: 5px 5px 3px 3px; transition: height .45s cubic-bezier(.2, .8, .2, 1); }
 .npu-hbm { height: 5px; border-radius: 3px; background: var(--dsw-alias-interactive-bg-hover); }
 .npu-hbm.on { background: var(--npu-green); }
@@ -416,7 +400,6 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
 .npu-copy:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
 .npu-copy.done { color: var(--npu-green); }
 .npu-host-err { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.npu-stale { opacity: .68; }
 .npu-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 /* Service-config query button */
 .npu-svc { flex: none; display: inline-flex; align-items: center; justify-content: center; min-height: 32px; border: 1px solid color-mix(in oklch, var(--npu-green) 45%, var(--dsw-alias-border-l2)); background: color-mix(in oklch, var(--npu-green) 8%, var(--dsw-alias-button-elevated-fill)); color: var(--dsw-alias-label-primary); border-radius: var(--dsw-radius-md, 8px); padding: 5px 14px; font: inherit; font-size: inherit; line-height: 1.3; cursor: pointer; font-variant-numeric: tabular-nums; }
@@ -448,6 +431,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
 /* Fallback where @property/registered angles are unsupported: rotate the ring. */
 @supports not (background: conic-gradient(from var(--npu-angle, 0deg), red, blue)) {
   .npu-svc.loading::after { animation: npu-trace-fallback 1.15s linear infinite; }
+  .npu-host.loading::after { animation: none; opacity: .65; }
   @keyframes npu-trace-fallback { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -456,9 +440,14 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
     background: color-mix(in oklch, var(--npu-green) 45%, transparent);
     opacity: .85;
   }
+  .npu-host.loading::after {
+    animation: none;
+    background: color-mix(in oklch, var(--npu-blue) 45%, transparent);
+    opacity: .7;
+  }
 }
 /* Output buffer below the host cards */
-.npu-buffer { width: 100%; max-width: 1440px; margin: 18px auto 0; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); background: color-mix(in oklch, var(--dsw-alias-bg-layer-1) 96%, var(--npu-blue)); }
+.npu-buffer { width: 100%; max-width: 1440px; margin: 14px auto 0; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); background: color-mix(in oklch, var(--dsw-alias-bg-layer-1) 96%, var(--npu-blue)); }
 .npu-buffer-head { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding: 9px 14px; border-bottom: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-card-fill); border-radius: var(--dsw-radius-lg, 12px) var(--dsw-radius-lg, 12px) 0 0; }
 .npu-buffer-title { display: inline-flex; align-items: center; gap: 7px; margin: 0; color: var(--dsw-alias-label-primary); font-size: inherit; font-weight: 600; }
 .npu-buffer-hint { color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
@@ -511,7 +500,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
 .npu-menu-empty { padding: 7px 8px; color: var(--dsw-alias-label-secondary); font-size: 12.5px; }
 @media (max-width: 640px) { .npu-buffer-kv { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .npu-svc-field { flex: 1 1 100%; } .npu-combo { flex: 1 1 auto; } .npu-svc-input { width: 100%; } }
-@media (max-width: 640px) { .npu-head { align-items: center; gap: 8px 12px; padding-bottom: 12px; } .npu-title { white-space: normal; } .npu-actions { flex: 1 1 100%; justify-content: space-between; gap: 8px 12px; } .npu-sep { display: none; } .npu-cluster-hosts { grid-template-columns: minmax(0, 1fr); gap: 12px; } .npu-track { height: 72px; } }
+@media (max-width: 640px) { .npu-head { align-items: center; gap: 8px 12px; padding-bottom: 12px; } .npu-title { white-space: normal; } .npu-cluster-hosts { grid-template-columns: minmax(0, 1fr); gap: 12px; } .npu-track { height: 64px; } }
 `
 
     function clampPercent(value) {
@@ -537,11 +526,6 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
     function formatUptime(minutes) {
       const m = Math.max(0, Math.floor(Number(minutes) || 0))
       return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
-    }
-
-    function formatClock(seconds) {
-      const safe = Math.max(0, Math.floor(Number(seconds) || 0))
-      return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`
     }
 
     // Seconds -> "3h 12m 5s" / "12m 5s" / "5s" for /server_info uptime.
@@ -608,22 +592,6 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
     function formatUptime(minutes) {
       const m = Math.max(0, Math.floor(Number(minutes) || 0))
       return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
-    }
-
-    function readAutoStart() {
-      try {
-        return window.localStorage.getItem(AUTO_START_KEY) === '1'
-      } catch {
-        return false
-      }
-    }
-
-    function writeAutoStart(value) {
-      try {
-        window.localStorage.setItem(AUTO_START_KEY, value ? '1' : '0')
-      } catch {
-        /* storage can be unavailable; the switch then lasts for this page only */
-      }
     }
 
     // "IP" or "IP:port" (also tolerates "http://IP:port/") -> { ip, port }.
@@ -774,6 +742,29 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
       }))
     }
 
+    function RefreshIcon() {
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        'aria-hidden': 'true',
+        focusable: 'false',
+      },
+      h('path', {
+        d: 'M13.2 6.2A5.5 5.5 0 1 0 13 10.2',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.4,
+        strokeLinecap: 'round',
+      }),
+      h('path', {
+        d: 'M10.2 6.2h3V3.2',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.4,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+      }))
+    }
+
     function CopyPid({ pid, t }) {
       const [copied, setCopied] = React.useState(false)
       const timerRef = React.useRef(null)
@@ -847,10 +838,10 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
     /**
      * One cluster's node cards. Nodes of a group usually share one route (for
      * example one VPN per site), so an all-failed group is treated as a route
-     * state, not as broken nodes: it collapses to a single line that says so,
-     * keeping the reachable group in view.
+     * state, not as broken nodes: it adds a route hint above the cards so every
+     * failed node still has its own retry action.
      */
-    function ClusterGroup({ cluster, hosts, t }) {
+    function ClusterGroup({ cluster, hosts, t, scanning, active, refreshing, onRefresh }) {
       const total = hosts.length
       const ok = hosts.filter((host) => host.ok).length
       const offline = ok === 0
@@ -860,22 +851,43 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           h('span', { className: 'npu-cluster-name' }, clusterLabel(t, cluster)),
           offline
             ? h('span', { className: 'npu-cluster-state warn' }, t('clusterOffline'))
-            : h('span', { className: 'npu-cluster-state' }, t('clusterOnline', { ok, total })),
+            : h('span', { className: ok === total ? 'npu-cluster-state online' : 'npu-cluster-state' }, t('clusterOnline', { ok, total })),
         ),
-        offline
-          ? h('div', { className: 'npu-cluster-hint' }, hint)
-          : h('div', { className: 'npu-cluster-hosts' },
-            hosts.map((host) => h(HostCard, { key: String(host.id), host, t }))),
+        offline ? h('div', { className: 'npu-cluster-hint' }, hint) : null,
+        h('div', { className: 'npu-cluster-hosts' },
+          hosts.map((host) => h(HostCard, {
+            key: String(host.id),
+            host,
+            t,
+            scanning: scanning && Array.isArray(active) && active.includes(String(host.id)),
+            busy: refreshing.includes(String(host.id)),
+            onRefresh,
+          }))),
       )
     }
 
-    function HostCard({ host, t }) {
+    function HostCard({ host, t, scanning, busy, onRefresh }) {
       const label = host.label || host.id
+      const cardClass = ['npu-host', scanning ? 'loading' : '', busy ? 'refreshing' : ''].filter(Boolean).join(' ')
+      const refreshTitle = t('refreshNodeTitle', { host: label })
+      const refreshLabel = busy ? `${t('refreshingNode')} ${label}` : refreshTitle
+      const refreshButton = h('button', {
+        type: 'button',
+        className: 'npu-btn npu-node-refresh',
+        onClick: () => onRefresh(String(host.id)),
+        disabled: busy,
+        'aria-busy': busy ? 'true' : undefined,
+        'aria-label': refreshLabel,
+        title: refreshLabel,
+      }, h(RefreshIcon))
       if (!host.ok) {
-        return h('section', { className: 'npu-host', 'aria-label': label },
-          h('div', { className: 'npu-host-top' },
-            h('span', { className: 'npu-dot err' }),
-            h('span', { className: 'npu-name' }, label),
+        return h('section', { className: cardClass, 'aria-label': label },
+          h('div', { className: 'npu-host-head' },
+            h('div', { className: 'npu-host-top' },
+              h('span', { className: 'npu-dot err' }),
+              h('span', { className: 'npu-name' }, label),
+            ),
+            refreshButton,
           ),
           h('div', { className: 'npu-err npu-host-err', title: host.error || '' }, hostErrorText(t, host)),
         )
@@ -888,17 +900,20 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
         : summary.hbmPct
       const workloads = Array.isArray(host.workloads) ? host.workloads : null
 
-      return h('section', { className: 'npu-host', 'aria-label': label },
+      return h('section', { className: cardClass, 'aria-label': label },
         h('div', { className: 'npu-host-head' },
           h('div', { className: 'npu-host-top' },
             h('span', { className: 'npu-dot' }),
             h('span', { className: 'npu-name' }, label),
           ),
-          h('div', { className: 'npu-metrics' },
-            h('span', { style: metricStyle(summary.aicoreAvg) },
-              `${t('aicore')} ${formatPercent(summary.aicoreAvg)}`),
-            h('span', { style: metricStyle(hbmPct) },
-              `${t('hbm')} ${formatPercent(hbmPct)}`),
+          h('div', { className: 'npu-host-actions' },
+            h('div', { className: 'npu-metrics' },
+              h('span', { style: metricStyle(summary.aicoreAvg) },
+                `${t('aicore')} ${formatPercent(summary.aicoreAvg)}`),
+              h('span', { style: metricStyle(hbmPct) },
+                `${t('hbm')} ${formatPercent(hbmPct)}`),
+            ),
+            refreshButton,
           ),
         ),
         h('div', { className: 'npu-bars' }, chips.map((chip) => {
@@ -1426,28 +1441,253 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
       )
     }
 
-    // The lease belongs to the plugin, not the routed page component. Switching
-    // main panels only unsubscribes the view; polling continues until Stop or
-    // the absolute deadline. Plugin disposal still cancels everything.
+    function snapshotWithClusters(current, data, hosts) {
+      const clusters = []
+      for (const host of hosts) {
+        const tag = host.cluster || 'other'
+        let group = clusters.find((item) => item.cluster === tag)
+        if (!group) {
+          group = { cluster: tag, hosts: [], ok: 0, failed: 0 }
+          clusters.push(group)
+        }
+        group.hosts.push(host.id)
+        if (host.ok) group.ok += 1
+        else group.failed += 1
+      }
+      return { ...(current || {}), ...data, hosts, clusters }
+    }
+
+    // Merge a one-node response into the current all-node snapshot without
+    // disturbing cards refreshed by other requests. Cluster totals are derived
+    // again so the UI never sees counts belonging only to the filtered response.
+    function mergeHostSnapshot(current, data) {
+      const hosts = current && Array.isArray(current.hosts) ? [...current.hosts] : []
+      const incomingHosts = data && Array.isArray(data.hosts) ? data.hosts : []
+      for (const incoming of incomingHosts) {
+        const index = hosts.findIndex((host) => String(host.id) === String(incoming.id))
+        if (index === -1) hosts.push(incoming)
+        else hosts[index] = incoming
+      }
+      return snapshotWithClusters(current, data, hosts)
+    }
+
+    // A full response may have started before one or more manual card refreshes.
+    // Preserve any card whose manual request has a newer sequence, including a
+    // manual failure, instead of replacing its fresh state with an older poll.
+    // The host reports the complete configured id list, so a poll filtered to
+    // active cards neither drops inactive cards nor keeps removed ones.
+    function mergeGlobalSnapshot(current, data, version, manualVersions, appliedVersions) {
+      const currentHosts = current && Array.isArray(current.hosts) ? current.hosts : []
+      const incomingHosts = data && Array.isArray(data.hosts) ? data.hosts : []
+      const configured = data && Array.isArray(data.allNodeIds) ? data.allNodeIds.map(String) : null
+      if (!configured) {
+        const hosts = incomingHosts.map((incoming) => {
+          const id = String(incoming.id)
+          const currentHost = currentHosts.find((host) => String(host.id) === id)
+          const hasNewerCard = (manualVersions.get(id) || 0) > version || (appliedVersions.get(id) || 0) > version
+          if (currentHost && hasNewerCard) return currentHost
+          appliedVersions.set(id, version)
+          return incoming
+        })
+        for (const currentHost of currentHosts) {
+          const id = String(currentHost.id)
+          const hasNewerCard = (manualVersions.get(id) || 0) > version || (appliedVersions.get(id) || 0) > version
+          if (hasNewerCard && !hosts.some((host) => String(host.id) === id)) {
+            hosts.push(currentHost)
+          }
+        }
+        return snapshotWithClusters(current, data, hosts)
+      }
+      const incomingById = new Map(incomingHosts.map((host) => [String(host.id), host]))
+      const currentById = new Map(currentHosts.map((host) => [String(host.id), host]))
+      const hosts = []
+      for (const id of configured) {
+        const incoming = incomingById.get(id)
+        const currentHost = currentById.get(id)
+        const hasNewerCard = (manualVersions.get(id) || 0) > version || (appliedVersions.get(id) || 0) > version
+        if (incoming) {
+          if (currentHost && hasNewerCard) {
+            hosts.push(currentHost)
+          } else {
+            appliedVersions.set(id, version)
+            hosts.push(incoming)
+          }
+        } else if (currentHost) {
+          // Not part of this poll (its lease expired or it is new): keep the
+          // last snapshot until the card is refreshed again.
+          hosts.push(currentHost)
+        }
+      }
+      return snapshotWithClusters(current, data, hosts)
+    }
+
+    // Every card owns its ten-minute lease. Refreshing one card renews only
+    // that card; each poll asks the host for just the cards whose lease is
+    // still live. Expired cards keep their last snapshot but are not requested
+    // again and stop showing the scanning ring. Timers belong to the plugin
+    // store, not the routed page: switching main panels does not interrupt
+    // them, while plugin disposal cancels everything.
     function createMonitorStore(t) {
       let state = {
         phase: 'idle',
         snapshot: null,
         error: '',
-        remaining: LEASE_MS / 1000,
-        busy: false,
-        autoStart: readAutoStart(),
+        refreshing: [],
+        active: [],
       }
-      let deadline = 0
       let countdownTimer = null
       let pollTimer = null
       let abortController = null
+      const nodeControllers = new Map()
+      const manualVersions = new Map()
+      const appliedVersions = new Map()
+      // id -> lease deadline (ms). An id in knownIds without a deadline has
+      // expired; a configured id missing from knownIds is newly added.
+      const deadlines = new Map()
+      const knownIds = new Set()
+      let requestVersion = 0
       let alive = true
+      let discoverAll = false
+      let discoverStartedAt = 0
+      // True when this store was created from a persisted lease state; the
+      // first start() call (panel mount) must resume that state, not reset it.
+      let restored = false
       const listeners = new Set()
+
+      function readSavedLease() {
+        try {
+          const raw = window.localStorage.getItem(LEASE_STORAGE_KEY)
+          if (!raw) return null
+          const parsed = JSON.parse(raw)
+          if (!parsed || parsed.v !== 1 || typeof parsed !== 'object') return null
+          return parsed
+        } catch {
+          return null
+        }
+      }
+
+      // Restore persisted leases and the last snapshot. Deadlines are absolute
+      // epoch milliseconds, so time spent unloaded still counts against them.
+      {
+        const saved = readSavedLease()
+        if (saved) {
+          const now = Date.now()
+          if (saved.snapshot && typeof saved.snapshot === 'object') {
+            state = { ...state, snapshot: saved.snapshot }
+            for (const host of Array.isArray(saved.snapshot.hosts) ? saved.snapshot.hosts : []) {
+              if (host && host.id !== undefined && host.id !== null) knownIds.add(String(host.id))
+            }
+          }
+          if (Array.isArray(saved.knownIds)) {
+            for (const id of saved.knownIds) knownIds.add(String(id))
+          }
+          const savedDeadlines = saved.deadlines && typeof saved.deadlines === 'object' ? saved.deadlines : {}
+          for (const [id, until] of Object.entries(savedDeadlines)) {
+            const key = String(id)
+            knownIds.add(key)
+            const at = Number(until)
+            if (Number.isFinite(at) && at > now) deadlines.set(key, at)
+          }
+          if (saved.phase === 'running' || saved.phase === 'timeout' || saved.phase === 'manual') {
+            restored = true
+            const active = activeIds()
+            state = { ...state, active, phase: active.length > 0 ? 'running' : 'timeout' }
+          }
+        }
+      }
+
+      function persist() {
+        try {
+          const savedDeadlines = {}
+          for (const [id, until] of deadlines) savedDeadlines[id] = until
+          window.localStorage.setItem(LEASE_STORAGE_KEY, JSON.stringify({
+            v: 1,
+            phase: state.phase,
+            deadlines: savedDeadlines,
+            knownIds: [...knownIds],
+            snapshot: state.snapshot,
+          }))
+        } catch {
+          /* storage can be unavailable; leases then last for this page only */
+        }
+      }
 
       function update(patch) {
         state = { ...state, ...patch }
+        persist()
         for (const listener of listeners) listener(state)
+      }
+
+      function activeIds() {
+        const now = Date.now()
+        const ids = []
+        for (const [id, until] of deadlines) if (until > now) ids.push(id)
+        return ids
+      }
+
+      function sameIds(a, b) {
+        if (a.length !== b.length) return false
+        const set = new Set(a)
+        return b.every((id) => set.has(id))
+      }
+
+      function syncActive(extra) {
+        const active = activeIds()
+        const patch = extra ? { ...extra } : {}
+        if (!sameIds(active, state.active)) patch.active = active
+        if (Object.keys(patch).length > 0) update(patch)
+      }
+
+      function pruneExpired() {
+        const now = Date.now()
+        for (const [id, until] of deadlines) if (until <= now) deadlines.delete(id)
+      }
+
+      // Give one or more cards a fresh ten-minute lease. The first live card
+      // restarts the countdown.
+      function renew(ids) {
+        const until = Date.now() + LEASE_MS
+        for (const id of ids) {
+          const key = String(id)
+          deadlines.set(key, until)
+          knownIds.add(key)
+        }
+        const patch = {}
+        if (state.phase !== 'running') {
+          patch.phase = 'running'
+          startCountdown()
+        }
+        syncActive(patch)
+      }
+
+      // Learn the complete configured id list reported by the host: drop cards
+      // removed from nodes.json, and start the lease of a newly added card.
+      function reconcileConfigured(configured, returnedHosts) {
+        const now = Date.now()
+        if (configured) {
+          const wanted = new Set(configured)
+          for (const id of [...knownIds]) {
+            if (!wanted.has(id)) {
+              knownIds.delete(id)
+              deadlines.delete(id)
+            }
+          }
+          for (const id of configured) {
+            if (!knownIds.has(id)) {
+              knownIds.add(id)
+              deadlines.set(id, now + LEASE_MS)
+            }
+          }
+        } else {
+          for (const host of returnedHosts || []) {
+            const id = String(host.id)
+            if (!knownIds.has(id)) {
+              knownIds.add(id)
+              deadlines.set(id, now + LEASE_MS)
+            }
+          }
+        }
+        syncActive()
       }
 
       function clearTimers() {
@@ -1468,26 +1708,50 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           abortController.abort()
           abortController = null
         }
-        update({ phase: reason, remaining: 0, busy: false })
+        for (const controller of nodeControllers.values()) controller.abort()
+        nodeControllers.clear()
+        deadlines.clear()
+        discoverAll = false
+        update({ phase: reason, refreshing: [], active: [] })
       }
 
       function schedule(delay) {
         if (pollTimer !== null) clearTimeout(pollTimer)
-        pollTimer = setTimeout(() => void poll(), delay)
+        pollTimer = setTimeout(() => {
+          pollTimer = null
+          void poll()
+        }, delay)
       }
 
-      function currentPollMs() {
-        return pollMsAt(Date.now() - (deadline - LEASE_MS))
+      async function requestSnapshot(controller, query) {
+        const url = query ? `${ROUTE}?${query}` : ROUTE
+        const response = await fetch(url, {
+          signal: controller.signal,
+          cache: 'no-store',
+          headers: { accept: 'application/json' },
+        })
+        if (!response.ok) {
+          let detail = ''
+          try {
+            const body = await response.json()
+            detail = body && body.error ? String(body.error) : ''
+          } catch {
+            /* a non-JSON error page is reported by its status */
+          }
+          throw new Error(detail || `HTTP ${response.status}`)
+        }
+        return response.json()
       }
 
-      async function poll(manual) {
+      async function poll() {
         if (!alive || state.phase !== 'running' || abortController) return
-        if (Date.now() >= deadline) {
+        pruneExpired()
+        if (!discoverAll && activeIds().length === 0) {
           stop('timeout')
           return
         }
         const startedAt = Date.now()
-        if (manual) update({ busy: true })
+        const version = ++requestVersion
         const controller = new AbortController()
         abortController = controller
         let timedOut = false
@@ -1495,32 +1759,23 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           timedOut = true
           controller.abort()
         }, FETCH_TIMEOUT_MS)
+        const query = discoverAll
+          ? ''
+          : `nodes=${activeIds().map(encodeURIComponent).join(',')}`
 
         try {
-          const response = await fetch(ROUTE, {
-            signal: controller.signal,
-            cache: 'no-store',
-            headers: { accept: 'application/json' },
-          })
-          if (!response.ok) {
-            let detail = ''
-            try {
-              const body = await response.json()
-              detail = body && body.error ? String(body.error) : ''
-            } catch {
-              /* a non-JSON error page is reported by its status */
-            }
-            throw new Error(detail || `HTTP ${response.status}`)
-          }
-          const data = await response.json()
-          if (!alive || state.phase !== 'running') return
+          const data = await requestSnapshot(controller, query)
+          if (!alive || state.phase !== 'running' || abortController !== controller) return
           if (data && data.ok) {
-            update({ snapshot: data, error: '' })
+            const configured = Array.isArray(data.allNodeIds) ? data.allNodeIds.map(String) : null
+            reconcileConfigured(configured, data.hosts)
+            if (discoverAll && (!configured || configured.length > 0)) discoverAll = false
+            update({ snapshot: mergeGlobalSnapshot(state.snapshot, data, version, manualVersions, appliedVersions), error: '' })
           } else {
             update({ error: (data && data.error) || t('error') })
           }
         } catch (failure) {
-          if (!alive || state.phase !== 'running') return
+          if (!alive || state.phase !== 'running' || abortController !== controller) return
           if (failure && failure.name === 'AbortError') {
             if (timedOut) update({ error: t('error') })
             return
@@ -1532,9 +1787,8 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           // nor the next schedule; only the latest request may clean up.
           const isCurrent = abortController === controller
           if (isCurrent) abortController = null
-          if (isCurrent && alive && manual) update({ busy: false })
           if (isCurrent && alive && state.phase === 'running') {
-            schedule(Math.max(0, currentPollMs() - (Date.now() - startedAt)))
+            schedule(Math.max(0, POLL_MS - (Date.now() - startedAt)))
           }
         }
       }
@@ -1543,32 +1797,58 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
         if (countdownTimer !== null) clearInterval(countdownTimer)
         countdownTimer = setInterval(() => {
           if (state.phase !== 'running') return
-          const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
-          update({ remaining: left })
-          if (left <= 0) stop('timeout')
+          pruneExpired()
+          const active = activeIds()
+          if (active.length === 0) {
+            // A first start has no card ids until the host answers; give that
+            // discovery request the same ten-minute window.
+            if (discoverAll && Date.now() - discoverStartedAt < LEASE_MS) return
+            stop('timeout')
+            return
+          }
+          if (!sameIds(active, state.active)) update({ active })
         }, 1000)
       }
 
-      function start() {
-        if (!alive || state.phase === 'running') return
-        deadline = Date.now() + LEASE_MS
-        update({ phase: 'running', error: '', remaining: LEASE_MS / 1000, busy: false })
-        void poll()
-        startCountdown()
+      function snapshotHostIds() {
+        const hosts = state.snapshot && Array.isArray(state.snapshot.hosts) ? state.snapshot.hosts : []
+        return hosts.map((host) => String(host.id))
       }
 
-      // Refresh/restart: begin a session, or reset a running one's lease and
-      // refresh immediately. There is no separate stop; the lease expires.
-      function restart() {
+      function beginFresh() {
+        discoverAll = true
+        discoverStartedAt = Date.now()
+        renew(snapshotHostIds())
+        update({ error: '' })
+        void poll()
+      }
+
+      function start() {
         if (!alive) return
-        deadline = Date.now() + LEASE_MS
-        if (state.phase !== 'running') {
-          update({ phase: 'running', error: '', remaining: LEASE_MS / 1000, busy: false })
-          void poll()
-          startCountdown()
+        if (restored) {
+          restored = false
+          pruneExpired()
+          const active = activeIds()
+          if (active.length > 0) {
+            // Resume the persisted leases exactly where they were.
+            update({ phase: 'running', active })
+            startCountdown()
+            void poll()
+          } else if (state.snapshot || knownIds.size > 0) {
+            // Every saved lease has already expired: stay stopped.
+            update({ phase: 'timeout', active: [] })
+          } else {
+            beginFresh()
+          }
           return
         }
-        update({ remaining: LEASE_MS / 1000, busy: true })
+        if (state.phase === 'running') return
+        beginFresh()
+      }
+
+      function refreshAll() {
+        if (!alive) return
+        restored = false
         if (abortController) {
           abortController.abort()
           abortController = null
@@ -1577,7 +1857,75 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           clearTimeout(pollTimer)
           pollTimer = null
         }
-        void poll(true)
+        discoverAll = true
+        discoverStartedAt = Date.now()
+        renew(snapshotHostIds())
+        update({ error: '' })
+        void poll()
+      }
+
+      function setNodeFailure(id, message) {
+        const currentHosts = state.snapshot && Array.isArray(state.snapshot.hosts) ? state.snapshot.hosts : []
+        const currentHost = currentHosts.find((host) => String(host.id) === id)
+        const host = {
+          ...(currentHost || { id, label: id, cluster: 'other' }),
+          ok: false,
+          code: 'E_REQUEST',
+          error: message,
+        }
+        update({ snapshot: mergeHostSnapshot(state.snapshot, { hosts: [host], now: new Date().toISOString() }) })
+      }
+
+      function acceptManualResult(id, version) {
+        // A full poll that started later may already have applied a newer card.
+        // Ignore this older manual completion rather than letting response order
+        // decide which success or failure is visible.
+        if ((appliedVersions.get(id) || 0) > version) return false
+        appliedVersions.set(id, version)
+        return true
+      }
+
+      async function refreshNode(id) {
+        if (!alive || nodeControllers.has(id)) return
+        restored = false
+        const version = ++requestVersion
+        manualVersions.set(id, version)
+        renew([id])
+        // A refresh after expiry resumes only this card's lease; the clicked
+        // card is fetched now, and the next tick covers the other live cards.
+        if (pollTimer === null && !abortController) schedule(POLL_MS)
+        const controller = new AbortController()
+        nodeControllers.set(id, controller)
+        update({ refreshing: [...state.refreshing.filter((item) => item !== id), id] })
+        let timedOut = false
+        const timer = setTimeout(() => {
+          timedOut = true
+          controller.abort()
+        }, FETCH_TIMEOUT_MS)
+
+        try {
+          const data = await requestSnapshot(controller, `node=${encodeURIComponent(id)}`)
+          if (!alive || nodeControllers.get(id) !== controller || !acceptManualResult(id, version)) return
+          if (data && data.ok) {
+            const configured = Array.isArray(data.allNodeIds) ? data.allNodeIds.map(String) : null
+            reconcileConfigured(configured, data.hosts)
+            update({ snapshot: mergeHostSnapshot(state.snapshot, data) })
+          } else {
+            setNodeFailure(id, (data && data.error) || t('error'))
+          }
+        } catch (failure) {
+          if (!alive || nodeControllers.get(id) !== controller || !acceptManualResult(id, version)) return
+          if (failure && failure.name === 'AbortError') {
+            if (timedOut) setNodeFailure(id, t('errTimeout'))
+            return
+          }
+          setNodeFailure(id, String((failure && failure.message) || failure))
+        } finally {
+          clearTimeout(timer)
+          const isCurrent = nodeControllers.get(id) === controller
+          if (isCurrent) nodeControllers.delete(id)
+          if (alive && isCurrent) update({ refreshing: state.refreshing.filter((item) => item !== id) })
+        }
       }
 
       return {
@@ -1587,19 +1935,17 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           return () => listeners.delete(listener)
         },
         start,
-        restart,
+        refreshAll,
+        refreshNode,
         stop,
-        currentPollMs,
-        setAutoStart(value) {
-          writeAutoStart(value)
-          update({ autoStart: value })
-        },
         dispose() {
           if (!alive) return
           alive = false
           clearTimers()
           if (abortController) abortController.abort()
           abortController = null
+          for (const controller of nodeControllers.values()) controller.abort()
+          nodeControllers.clear()
           listeners.clear()
         },
       }
@@ -1626,9 +1972,8 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
         const seqRef = React.useRef(0)
         const rootRef = React.useRef(null)
         React.useEffect(() => monitor.subscribe(setView), [])
-        // Auto-start is opt-in: the panel never starts a scan on its own unless
-        // the user turned the switch on.
-        const { phase, snapshot, error, remaining, busy, autoStart } = state
+        const { phase, snapshot, error, refreshing, active } = state
+        const activeIds = Array.isArray(active) ? active : []
 
         // Read-only /server_info query against the combined "IP:port" target.
         // A bare IP (or an empty field) uses the default port / IP. Each query
@@ -1841,31 +2186,21 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
 
         const running = phase === 'running'
         const hosts = snapshot && Array.isArray(snapshot.hosts) ? snapshot.hosts : []
-        // One action, always refresh/restart: it (re)starts a 10-minute session
-        // or refreshes a running one. There is no stop; the lease expires.
-        const actionLabel = running
-          ? t('refreshWithTime', { time: formatClock(remaining) })
-          : phase === 'manual' || phase === 'timeout'
-            ? t('restart')
-            : t('start')
-        const announcement = running
-          ? t('started')
-          : phase === 'manual'
-            ? t('stoppedManual')
-            : phase === 'timeout'
-              ? t('stoppedTimeout')
-              : ''
+        const stoppedLabel = phase === 'manual'
+          ? t('stoppedManual')
+          : phase === 'timeout'
+            ? t('stoppedTimeout')
+            : ''
+        const announcement = running ? t('started') : stoppedLabel
 
         // Mount counts as one entry; later entries come from the page becoming
         // visible again. Hidden pages are never entered in between, so an entry
         // that finds the lease already running (Stop, timeout ignored) is stale.
-        const autoStartRef = React.useRef(autoStart)
-        autoStartRef.current = autoStart
         const inViewRef = React.useRef(false)
         React.useEffect(() => {
           const node = rootRef.current
           inViewRef.current = !node || !startsHidden(node)
-          if (autoStartRef.current) monitor.start()
+          monitor.start()
           if (!node || typeof IntersectionObserver !== 'function') return undefined
           const observer = new IntersectionObserver((entries) => {
             for (const entry of entries) {
@@ -1874,7 +2209,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
               } else if (!inViewRef.current) {
                 inViewRef.current = true
                 if (monitor.getState().phase === 'running') continue
-                if (autoStartRef.current) monitor.start()
+                monitor.start()
               }
             }
           })
@@ -1886,40 +2221,30 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           h('style', null, CSS),
           h('header', { className: 'npu-head' },
             h('h1', { className: 'npu-title' }, t('title')),
-            h('div', { className: 'npu-actions' },
-              h('span', { className: 'npu-group' },
-                // The single action button: refresh/restart. The label carries
-                // the countdown while running; a live dot marks the session.
-                h('button', {
-                  type: 'button',
-                  className: running ? 'npu-action running' : 'npu-action primary',
-                  onClick: monitor.restart,
-                  title: running ? t('refreshTitle') : t('startTitle'),
-                },
-                running ? h('span', { className: 'npu-dot', 'aria-hidden': 'true' }) : null,
-                h('span', { className: 'npu-action-text' }, actionLabel))),
-              h('span', { className: 'npu-sep', 'aria-hidden': 'true' }),
-              h('button', {
-                type: 'button',
-                role: 'switch',
-                className: 'npu-switch',
-                'aria-checked': autoStart ? 'true' : 'false',
-                title: t('autoStartTitle'),
-                onClick: () => monitor.setAutoStart(!autoStart),
-              },
-              h('span', { className: 'npu-switch-track', 'aria-hidden': 'true' }, h('i', null)),
-              h('span', { className: 'npu-switch-text' }, t('autoStart'))),
-            ),
+            stoppedLabel ? h('span', { className: 'npu-session-state', 'aria-hidden': 'true' }, stoppedLabel) : null,
           ),
           snapshot && snapshot.nodesWarning
             ? h('div', { className: 'npu-warn', title: snapshot.nodesWarning }, t('nodesWarning'))
             : null,
-          error ? h('div', { className: 'npu-err npu-global-err', role: 'alert' }, error) : null,
+          error ? h('div', { className: 'npu-err npu-global-err', role: 'alert' },
+            h('span', null, error),
+            hosts.length === 0
+              ? h('button', {
+                type: 'button',
+                className: 'npu-btn npu-error-retry',
+                onClick: monitor.refreshAll,
+                title: t('retryTitle'),
+                'aria-label': t('retryTitle'),
+              }, t('retry'))
+              : null) : null,
           h('div', { className: 'npu-body' },
             h('div', { className: 'npu-body-inner' },
               running && !snapshot && !error ? h('div', { className: 'npu-loading' }, t('loading')) : null,
               hosts.length > 0
-                ? h('div', { className: running ? 'npu-hosts' : 'npu-hosts npu-stale' },
+                ? h('div', {
+                  className: 'npu-hosts',
+                  style: { '--npu-refresh-duration': `${POLL_MS}ms` },
+                },
                   clusterOrder(hosts)
                     .map((cluster) => ({
                       cluster,
@@ -1930,6 +2255,10 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
                       key: group.cluster,
                       cluster: group.cluster,
                       hosts: group.list,
+                      scanning: running,
+                      active: activeIds,
+                      refreshing,
+                      onRefresh: monitor.refreshNode,
                       t,
                     })))
                 : null,
@@ -1949,10 +2278,6 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
               }),
             ),
           ),
-          running
-            ? h('div', { className: 'npu-scan', 'aria-hidden': 'true' },
-              h('b', { style: { animationDuration: `${monitor.currentPollMs()}ms` } }))
-            : null,
           h('span', { className: 'npu-sr', role: 'status', 'aria-live': 'polite' }, announcement),
         )
       }
