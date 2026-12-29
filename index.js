@@ -19,29 +19,39 @@ import { fileURLToPath } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const NODES_FILE = join(HERE, 'nodes.json')
 const ROUTE = '/api/npu-monitor/snapshot'
-const SSH_TIMEOUT_MS = 15000
+const SSH_TIMEOUT_MS = 12000
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 const MODELS_TTL_MS = 10000
+const PROXY_HEALTH_TTL_MS = 1500
+const PROXY_HEALTH_TIMEOUT_MS = 800
+const MAX_CONCURRENT_SSH = 8
+const WORKLOAD_SEP = '__NPU_WORKLOAD_SEP__'
+const WORKLOAD_SEP_RE = /\r?\n__NPU_WORKLOAD_SEP__(\d+)\r?\n/
+const HTTP_STATUS_MARKER = '__NPU_HTTP__'
 
 /**
  * Read-only workload collection: it skips the `docker top` loop over every
  * container (that costs tens of seconds on a loaded node) because the host `ps`
  * already sees container processes, so @PS + @CG + @DC suffice.
  * Nothing is written or installed on the node; Windows drives every request.
- *   @PS  pid etime args of sglang servers
+ *   @PS  pid etime args of sglang servers (the host-side `docker exec` CLI
+ *        wrapper is filtered out: it repeats the in-container command line
+ *        and would otherwise show up as a second service without a container)
  *   @DC  container name|id map
  *   @CG  pid -> container id from /proc/<pid>/cgroup
  *   @DM  pid -> the container's bind mounts, so a `/weights` model path can be
  *        traced back to the host directory that actually holds the weights
  */
 const MODELS_COMMAND =
-  'echo "@PS"; ps -eo pid,etime,args | grep -E "sglang(\\.launch_server| serve)" | grep -v grep; ' +
+  'echo "@PS"; ps -eo pid,etime,args | grep -E "sglang(\\.launch_server| serve)" | grep -v grep | ' +
+  'grep -vE "^[[:space:]]*[0-9]+[[:space:]]+[0-9:-]+[[:space:]]+docker[[:space:]]"; ' +
   'echo "@DC"; docker ps --format "{{.Names}}|{{.ID}}"; ' +
-  'echo "@CG"; for p in $(pgrep -f "sglang\\.launch_server|sglang serve"); do ' +
+  'pids=$(pgrep -f "sglang\\.launch_server|sglang serve" 2>/dev/null); ' +
+  'echo "@CG"; for p in $pids; do ' +
   'echo "$p $(grep -oE "docker[-/][0-9a-f]{12,}" /proc/$p/cgroup 2>/dev/null | head -1 | cut -c 8-)"; done; ' +
-  'echo "@DM"; for p in $(pgrep -f "sglang\\.launch_server|sglang serve"); do ' +
+  'echo "@DM"; for p in $pids; do ' +
   'c=$(grep -oE "docker[-/][0-9a-f]{12,}" /proc/$p/cgroup 2>/dev/null | head -1 | cut -c 8-); ' +
-  'echo "$p $(docker inspect --format "{{range .Mounts}}{{.Source}}=>{{.Destination}} {{end}}" ${c:-none} 2>/dev/null)"; done'
+  '[ -n "$c" ] && echo "$p $(docker inspect --format "{{range .Mounts}}{{.Source}}=>{{.Destination}} {{end}}" "$c" 2>/dev/null)"; done'
 
 /**
  * Service-config query. The browser supplies the node IP and the SGLang port
@@ -54,64 +64,75 @@ const MODELS_COMMAND =
 const SERVER_INFO_ROUTE = '/api/npu-monitor/server-info'
 const FLUSH_ROUTE = '/api/npu-monitor/flush-cache'
 const METRICS_ROUTE = '/api/npu-monitor/metrics'
-const SERVER_INFO_TIMEOUT_MS = 20000
+const SERVER_INFO_TIMEOUT_MS = 16000
 const DEFAULT_SERVER_INFO_PORT = 8000
 // Placeholder admin key: every SGLang deployment sets its own `--api-key`.
 // Replace it in the UI, or point DEFAULT_ADMIN_KEY at your own default.
 const DEFAULT_ADMIN_KEY = '123'
 
 /**
- * On-node command for /server_info. The admin key, when present, arrives on
- * stdin as a single line and is turned into an Authorization header; curl
- * reads it from a process-substitution file so the value never enters argv.
+ * Single-curl shell command for on-node HTTP endpoints. When `withAuth` is
+ * true, the bearer token arrives on stdin as a single line so it never enters
+ * argv. Status is appended after HTTP_STATUS_MARKER so one curl call retrieves
+ * both body and HTTP status code.
  */
+function buildCurlCommand(method, url, timeoutSec, withAuth, extraCommand = '') {
+  const parts = []
+  if (withAuth) {
+    parts.push('k=$(head -n 1); if [ -n "$k" ]; then auth=(-H "Authorization: Bearer $k"); else auth=(); fi')
+  }
+  const methodFlag = method === 'POST' ? '-X POST ' : ''
+  const authArg = withAuth ? '"${auth[@]}" ' : ''
+  parts.push(`curl -sS -m ${timeoutSec} ${methodFlag}${authArg}-w "\\n${HTTP_STATUS_MARKER}%{http_code}" "${url}"`)
+  if (extraCommand) {
+    parts.push('printf "\\n__NPU_SEP__\\n"')
+    parts.push(extraCommand)
+  }
+  return parts.join('; ')
+}
+
 function buildServerInfoCommand(ip, port, withAuth) {
-  const url = `http://${ip}:${port}/server_info`
-  const authSetup = withAuth
-    ? 'k=$(head -n 1); if [ -n "$k" ]; then auth=(-H "Authorization: Bearer $k"); else auth=(); fi'
-    : 'auth=()'
-  return [
-    authSetup,
-    `curl -s -m 8 "${'${auth[@]}'}" "${url}"`,
-    'printf "\\n__NPU_SEP__\\n"',
-    `curl -s -o /dev/null -w "%{http_code}" -m 8 "${'${auth[@]}'}" "${url}"`,
-    'printf "\\n__NPU_SEP__\\n"',
-    'p=$(pgrep -f "sglang.launch_server|sglang serve" | head -1)',
-    'ps -o etimes= -p "${p:-0}" 2>/dev/null | tr -d " "',
-  ].join('; ')
+  return buildCurlCommand(
+    'GET',
+    `http://${ip}:${port}/server_info`,
+    8,
+    withAuth,
+    'p=$(pgrep -f "sglang.launch_server|sglang serve" | head -1); ps -o etimes= -p "${p:-0}" 2>/dev/null | tr -d " "',
+  )
 }
 
-/**
- * On-node command for `POST /flush_cache` against one endpoint. The key arrives
- * on stdin like above. Reports the HTTP status and response body.
- */
 function buildFlushCommand(ip, port, withAuth) {
-  const url = `http://${ip}:${port}/flush_cache`
-  const authSetup = withAuth
-    ? 'k=$(head -n 1); if [ -n "$k" ]; then auth=(-H "Authorization: Bearer $k"); else auth=(); fi'
-    : 'auth=()'
-  return [
-    authSetup,
-    `curl -s -X POST -m 10 "${'${auth[@]}'}" -w "\\n%{http_code}" "${url}"`,
-  ].join('; ')
+  return buildCurlCommand('POST', `http://${ip}:${port}/flush_cache`, 10, withAuth)
 }
 
-/**
- * On-node command for `GET /metrics`. The exposition is plain text, so the body
- * is returned verbatim and the HTTP status follows the same separator as above.
- * This endpoint is not an admin route, so no key is involved.
- */
 function buildMetricsCommand(ip, port) {
-  const url = `http://${ip}:${port}/metrics`
-  return [
-    `curl -s -m 8 "${url}"`,
-    'printf "\\n__NPU_SEP__\\n"',
-    `curl -s -o /dev/null -w "%{http_code}" -m 8 "${url}"`,
-  ].join('; ')
+  return buildCurlCommand('GET', `http://${ip}:${port}/metrics`, 8, false)
+}
+
+function parseCurlOutput(stdout) {
+  const text = String(stdout || '')
+  const sepIdx = text.indexOf('__NPU_SEP__')
+  const rawBody = sepIdx >= 0 ? text.slice(0, sepIdx) : text
+  const extra = sepIdx >= 0 ? text.slice(sepIdx + '__NPU_SEP__'.length).trim() : ''
+  const markerIdx = rawBody.lastIndexOf(HTTP_STATUS_MARKER)
+  if (markerIdx < 0) {
+    return { body: rawBody.trim(), httpCode: '', extra }
+  }
+  return {
+    body: rawBody.slice(0, markerIdx).trim(),
+    httpCode: rawBody.slice(markerIdx + HTTP_STATUS_MARKER.length).trim(),
+    extra,
+  }
 }
 
 /** Request-time model cache (no timer); occupancy snapshots are never cached here. */
 const modelsCache = new Map()
+/** Short-lived cache for optional proxy health endpoint (no timer). */
+let proxyHealthCache = { url: '', at: 0, value: null }
+/** Active SSH child processes for deterministic cleanup on plugin reload/dispose. */
+const activeChildren = new Set()
+/** Single-flight per-node collection map so overlapping polls reuse one SSH call. */
+const inflightCollect = new Map()
 
 /**
  * Used only when nodes.json is missing or unusable. It is deliberately empty:
@@ -135,12 +156,21 @@ export const inject = ['connection', 'webServer']
 // ---------------------------------------------------------------- nodes.json
 
 async function readNodes() {
+  const envHealthUrl =
+    typeof process.env.NPU_MONITOR_PROXY_HEALTH_URL === 'string' && process.env.NPU_MONITOR_PROXY_HEALTH_URL.trim() !== ''
+      ? process.env.NPU_MONITOR_PROXY_HEALTH_URL.trim()
+      : null
   try {
     const parsed = JSON.parse(await readFile(NODES_FILE, 'utf8'))
+    const proxyHealthUrl =
+      !Array.isArray(parsed) && parsed && typeof parsed.proxyHealthUrl === 'string' && parsed.proxyHealthUrl.trim() !== ''
+        ? parsed.proxyHealthUrl.trim()
+        : envHealthUrl
     const list = Array.isArray(parsed) ? parsed : parsed && parsed.hosts
     if (!Array.isArray(list)) {
       return {
         nodes: DEFAULT_NODES,
+        proxyHealthUrl,
         warning: 'nodes.json 不是节点数组：请按 README 改成节点列表（参考 nodes.example.json）',
       }
     }
@@ -163,23 +193,178 @@ async function readNodes() {
     if (nodes.length === 0) {
       return {
         nodes: DEFAULT_NODES,
+        proxyHealthUrl,
         warning: 'nodes.json 没有有效节点：至少需要一个带 ssh 别名的条目',
       }
     }
-    return { nodes, warning: null }
+    return { nodes, proxyHealthUrl, warning: null }
   } catch (error) {
     // A missing file is the normal first-run case; a broken file is not.
     if (error && error.code === 'ENOENT') {
       return {
         nodes: DEFAULT_NODES,
+        proxyHealthUrl: envHealthUrl,
         warning: '未找到 nodes.json：复制 nodes.example.json 为 nodes.json 并填写自己的节点',
       }
     }
-    return { nodes: DEFAULT_NODES, warning: `nodes.json 读取/解析失败：${messageOf(error)}` }
+    return {
+      nodes: DEFAULT_NODES,
+      proxyHealthUrl: envHealthUrl,
+      warning: `nodes.json 读取/解析失败：${messageOf(error)}`,
+    }
+  }
+}
+
+// ---------------------------------------------------------------- proxy health
+
+/**
+ * Optional fast pre-check against a user-configured local proxy health URL
+ * (e.g. `{ "proxyHealthUrl": "http://127.0.0.1:10809/status" }` in nodes.json).
+ * No timers are used; results are cached briefly in memory per URL.
+ */
+async function getProxyHealth(url) {
+  if (!url) return null
+  const now = Date.now()
+  if (proxyHealthCache.url === url && now - proxyHealthCache.at < PROXY_HEALTH_TTL_MS) {
+    return proxyHealthCache.value
+  }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), PROXY_HEALTH_TIMEOUT_MS)
+  let value
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      cache: 'no-store',
+      headers: { accept: 'application/json' },
+    })
+    if (!response.ok) {
+      value = { state: 'unreachable', error: `本地代理健康检查返回 HTTP ${response.status}` }
+    } else {
+      const data = await response.json()
+      if (!data || data.ok !== true) {
+        value = { state: 'unreachable', error: '本地代理状态异常' }
+      } else {
+        const activeConns = Number(data.active_conns)
+        const maxConns = Number(data.max_conns)
+        if (Number.isFinite(maxConns) && maxConns > 0 && Number.isFinite(activeConns) && activeConns >= maxConns) {
+          value = {
+            state: 'saturated',
+            activeConns,
+            maxConns,
+            error: `本地代理连接池已满（${activeConns}/${maxConns}）`,
+          }
+        } else {
+          value = {
+            state: 'ok',
+            tunnelUp: Boolean(data.tunnel_up),
+            activeClusters: Array.isArray(data.active_clusters) ? data.active_clusters : [],
+            clusters: data.clusters && typeof data.clusters === 'object' ? data.clusters : {},
+            activeConns: Number.isFinite(activeConns) ? activeConns : null,
+            maxConns: Number.isFinite(maxConns) && maxConns > 0 ? maxConns : null,
+          }
+        }
+      }
+    }
+  } catch (error) {
+    const reason = error && error.name === 'AbortError' ? '超时' : messageOf(error)
+    value = { state: 'unreachable', error: `无法访问本地代理健康接口（${reason}）` }
+  } finally {
+    clearTimeout(timer)
+  }
+  proxyHealthCache = { url, at: Date.now(), value }
+  return value
+}
+
+function precheckNode(node, proxyHealth) {
+  if (!proxyHealth) return null
+  if (proxyHealth.state === 'unreachable' || proxyHealth.state === 'saturated') {
+    return { ok: false, code: 'E_PROXY', error: proxyHealth.error, ms: 0, workloads: null, modelsError: null }
+  }
+  if (proxyHealth.state === 'ok') {
+    const cluster = node && node.cluster ? String(node.cluster) : ''
+    const info = cluster && proxyHealth.clusters ? proxyHealth.clusters[cluster] : null
+    if (info) {
+      if (!proxyHealth.tunnelUp) {
+        return { ok: false, code: 'E_ROUTE', error: 'VPN 隧道未连接', ms: 0, workloads: null, modelsError: null }
+      }
+      if (!info.routed_via_tunnel) {
+        return {
+          ok: false,
+          code: 'E_ROUTE',
+          error: `当前路由未指向 ${cluster.toUpperCase()}`,
+          ms: 0,
+          workloads: null,
+          modelsError: null,
+        }
+      }
+    }
+  }
+  return null
+}
+
+function summarizeProxyHealth(proxyHealth) {
+  if (!proxyHealth) return null
+  return {
+    state: proxyHealth.state,
+    tunnelUp: proxyHealth.state === 'ok' ? proxyHealth.tunnelUp : null,
+    activeClusters: proxyHealth.state === 'ok' ? proxyHealth.activeClusters : [],
+    activeConns: proxyHealth.activeConns ?? null,
+    maxConns: proxyHealth.maxConns ?? null,
+    error: proxyHealth.error || null,
   }
 }
 
 // ---------------------------------------------------------------- SSH
+
+export function classifySshError(stderr, exitCode) {
+  const text = String(stderr || '')
+  if (/socks server:\s*1\b|general socks|could not connect to proxy|proxy.*refused|127\.0\.0\.1.*refused/i.test(text)) {
+    return 'E_PROXY'
+  }
+  if (/socks server:\s*3\b|network is unreachable|no route to host|host is unreachable/i.test(text)) {
+    return 'E_ROUTE'
+  }
+  if (/permission denied|host key verification failed|too many authentication failures/i.test(text)) {
+    return 'E_AUTH'
+  }
+  if (/timed out|timeout/i.test(text)) {
+    return 'E_TIMEOUT'
+  }
+  return 'E_SSH'
+}
+
+/**
+ * Terminate an `ssh` subprocess and, on Windows, its entire child tree
+ * (`wsl.exe` -> `wslhost.exe` -> `conhost.exe` / WSL `nc`) so aborted or
+ * timed-out polls do not orphan interop processes.
+ */
+function killProcessTree(child) {
+  if (!child || child.killed) return
+  if (process.platform === 'win32' && child.pid) {
+    try {
+      const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      })
+      killer.on('error', () => {
+        try {
+          child.kill()
+        } catch {
+          /* the process may already be gone */
+        }
+      })
+      killer.unref()
+      return
+    } catch {
+      /* fall back to direct kill */
+    }
+  }
+  try {
+    child.kill()
+  } catch {
+    /* the process may already be gone */
+  }
+}
 
 /**
  * Run one `node.command` over the alias `node.ssh`. Resolves (never rejects) to
@@ -197,6 +382,7 @@ function runSsh(node, command, signal, timeoutMs = SSH_TIMEOUT_MS, env) {
 
     const cleanup = () => {
       if (signal) signal.removeEventListener('abort', onAbort)
+      if (child) activeChildren.delete(child)
     }
     const finish = (result) => {
       if (settled) return
@@ -206,11 +392,7 @@ function runSsh(node, command, signal, timeoutMs = SSH_TIMEOUT_MS, env) {
       resolve({ ...result, ms: Date.now() - startedAt })
     }
     const onAbort = () => {
-      try {
-        child && child.kill()
-      } catch {
-        /* the process may already be gone */
-      }
+      killProcessTree(child)
       finish({ ok: false, code: 'E_CANCEL', error: '请求已取消' })
     }
 
@@ -221,7 +403,13 @@ function runSsh(node, command, signal, timeoutMs = SSH_TIMEOUT_MS, env) {
           '-o',
           'BatchMode=yes',
           '-o',
-          'ConnectTimeout=8',
+          'ConnectTimeout=5',
+          '-o',
+          'ConnectionAttempts=1',
+          '-o',
+          'ServerAliveInterval=5',
+          '-o',
+          'ServerAliveCountMax=2',
           '-o',
           'StrictHostKeyChecking=accept-new',
           '-o',
@@ -231,6 +419,7 @@ function runSsh(node, command, signal, timeoutMs = SSH_TIMEOUT_MS, env) {
         ],
         { windowsHide: true, stdio: [env && env.stdin != null ? 'pipe' : 'ignore', 'pipe', 'pipe'] },
       )
+      activeChildren.add(child)
       // Secrets travel on stdin, never in argv, so `ps` cannot expose them.
       if (env && env.stdin != null && child.stdin) {
         child.stdin.end(env.stdin)
@@ -249,11 +438,7 @@ function runSsh(node, command, signal, timeoutMs = SSH_TIMEOUT_MS, env) {
     }
 
     timer = setTimeout(() => {
-      try {
-        child.kill()
-      } catch {
-        /* ignore */
-      }
+      killProcessTree(child)
       finish({ ok: false, code: 'E_TIMEOUT', error: `采集超时（${timeoutMs / 1000} 秒）` })
     }, timeoutMs)
 
@@ -262,11 +447,7 @@ function runSsh(node, command, signal, timeoutMs = SSH_TIMEOUT_MS, env) {
     child.stdout.on('data', (chunk) => {
       stdout += chunk
       if (stdout.length > MAX_OUTPUT_BYTES) {
-        try {
-          child.kill()
-        } catch {
-          /* ignore */
-        }
+        killProcessTree(child)
         finish({ ok: false, code: 'E_OUTPUT', error: 'npu-smi 输出过大' })
       }
     })
@@ -278,7 +459,11 @@ function runSsh(node, command, signal, timeoutMs = SSH_TIMEOUT_MS, env) {
     })
     child.on('close', (code) => {
       if (stdout.trim() === '' && code !== 0) {
-        finish({ ok: false, code: 'E_SSH', error: shortError(stderr) || `ssh 退出码 ${code}` })
+        finish({
+          ok: false,
+          code: classifySshError(stderr, code),
+          error: shortError(stderr) || `ssh 退出码 ${code}`,
+        })
         return
       }
       finish({ ok: true, error: null, stdout, stderr })
@@ -563,6 +748,9 @@ export function parseModels(text) {
     const m = /^(\d+)\s+(\S+)\s+(.*)$/.exec(l)
     if (!m) continue
     const args = m[3]
+    // A host-side `docker exec ... python3 -m sglang.launch_server ...` CLI
+    // repeats the container's command line but is not a server process.
+    if (/^(?:sudo\s+)?docker\s+exec\b/.test(args)) continue
     const modelPath = flagValue(args, '--model-path', '--model')
     if (modelPath === null) continue
     const cid = cgMap[m[1]]
@@ -634,31 +822,69 @@ function etimeMinutes(text) {
   return Number(m[1] || 0) * 1440 + Number(m[2] || 0) * 60 + Number(m[3])
 }
 
-async function collectWorkloads(node, signal) {
-  const cached = modelsCache.get(node.id)
-  if (cached && Date.now() - cached.at < MODELS_TTL_MS) return cached.result
-  const run = await runSsh(node, MODELS_COMMAND, signal)
-  const result = run.ok
-    ? { workloads: parseModels(run.stdout), modelsError: null }
-    : { workloads: null, modelsError: run.code }
-  modelsCache.set(node.id, { at: Date.now(), result })
-  return result
+function buildCombinedCommand(npuCommand) {
+  return `{ ${npuCommand}; }; __npu_rc=$?; printf "\\n${WORKLOAD_SEP}%s\\n" "$__npu_rc"; ${MODELS_COMMAND}; exit $__npu_rc`
 }
 
-async function collectNode(node, signal) {
-  const [npu, work] = await Promise.all([
-    runSsh(node, node.command, signal),
-    collectWorkloads(node, signal),
-  ])
-  if (!npu.ok) return { ...npu, workloads: null, modelsError: null }
-  const parsed = parseNpuSmi(npu.stdout)
+export function splitCombinedOutput(stdout) {
+  const text = String(stdout || '')
+  const match = WORKLOAD_SEP_RE.exec(text)
+  if (!match) return { npuStdout: text, npuExitCode: 0, modelsStdout: null }
+  return {
+    npuStdout: text.slice(0, match.index),
+    npuExitCode: Number(match[1]),
+    modelsStdout: text.slice(match.index + match[0].length),
+  }
+}
+
+async function runCollectNodeOnce(node, signal) {
+  const cached = modelsCache.get(node.id)
+  const cacheWarm = cached && Date.now() - cached.at < MODELS_TTL_MS
+
+  let npuStdout = ''
+  let npuStderr = ''
+  let npuMs = 0
+  let work = cacheWarm ? cached.result : { workloads: null, modelsError: null }
+
+  if (cacheWarm) {
+    const run = await runSsh(node, node.command, signal)
+    if (!run.ok) return { ...run, workloads: null, modelsError: null }
+    npuStdout = run.stdout
+    npuStderr = run.stderr
+    npuMs = run.ms
+  } else {
+    const run = await runSsh(node, buildCombinedCommand(node.command), signal)
+    if (!run.ok) return { ...run, workloads: null, modelsError: null }
+    npuMs = run.ms
+    npuStderr = run.stderr
+    const split = splitCombinedOutput(run.stdout)
+    npuStdout = split.npuStdout
+    if (split.modelsStdout !== null) {
+      work = { workloads: parseModels(split.modelsStdout), modelsError: null }
+      modelsCache.set(node.id, { at: Date.now(), result: work })
+    } else {
+      work = { workloads: null, modelsError: 'E_PARSE' }
+    }
+    if (npuStdout.trim() === '' && split.npuExitCode !== 0) {
+      return {
+        ok: false,
+        code: 'E_SSH',
+        error: shortError(npuStderr) || `命令退出码 ${split.npuExitCode}`,
+        ms: npuMs,
+        workloads: work.workloads,
+        modelsError: work.modelsError,
+      }
+    }
+  }
+
+  const parsed = parseNpuSmi(npuStdout)
   if (!parsed || parsed.chips.length === 0) {
     return {
       ok: false,
       code: 'E_PARSE',
       error: '无法解析 npu-smi 输出；可在 nodes.json 中把 command 换成可解析的命令',
-      raw: (npu.stdout + '\n' + npu.stderr).trim().slice(-800),
-      ms: npu.ms,
+      raw: (npuStdout + '\n' + npuStderr).trim().slice(-800),
+      ms: npuMs,
       workloads: null,
       modelsError: null,
     }
@@ -674,10 +900,73 @@ async function collectNode(node, signal) {
     chips: parsed.chips,
     npus: parsed.npus,
     summary,
-    ms: npu.ms,
+    ms: npuMs,
     workloads: work.workloads,
     modelsError: work.modelsError,
   }
+}
+
+/**
+ * Single-flight node collector: overlapping polls/manual refreshes for the same
+ * `node.id` share one SSH command; the underlying subprocess is only cancelled
+ * when every waiter aborts.
+ */
+function collectNode(node, signal) {
+  if (signal && signal.aborted) {
+    return Promise.resolve({ ok: false, code: 'E_CANCEL', error: '请求已取消', ms: 0, workloads: null, modelsError: null })
+  }
+  let entry = inflightCollect.get(node.id)
+  if (!entry) {
+    const controller = new AbortController()
+    const promise = runCollectNodeOnce(node, controller.signal).finally(() => {
+      if (inflightCollect.get(node.id) === entry) {
+        inflightCollect.delete(node.id)
+      }
+    })
+    entry = { controller, promise, waiters: 0 }
+    inflightCollect.set(node.id, entry)
+  }
+  entry.waiters += 1
+  if (!signal) {
+    return entry.promise.finally(() => {
+      entry.waiters = Math.max(0, entry.waiters - 1)
+    })
+  }
+  return new Promise((resolve) => {
+    let done = false
+    const release = () => {
+      signal.removeEventListener('abort', onAbort)
+      entry.waiters = Math.max(0, entry.waiters - 1)
+    }
+    const onAbort = () => {
+      if (done) return
+      done = true
+      release()
+      if (entry.waiters === 0) entry.controller.abort()
+      resolve({ ok: false, code: 'E_CANCEL', error: '请求已取消', ms: 0, workloads: null, modelsError: null })
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    entry.promise.then((result) => {
+      if (done) return
+      done = true
+      release()
+      resolve(result)
+    })
+  })
+}
+
+async function mapWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length)
+  const count = Math.max(1, Math.min(limit, items.length))
+  let next = 0
+  const runners = Array.from({ length: count }, async () => {
+    while (next < items.length) {
+      const idx = next++
+      results[idx] = await worker(items[idx], idx)
+    }
+  })
+  await Promise.all(runners)
+  return results
 }
 
 // ---------------------------------------------------------------- server info
@@ -723,60 +1012,99 @@ function makeSshNode(ssh) {
 }
 
 /**
+ * Shared runner for on-node HTTP endpoints (`/server_info`, `/metrics`,
+ * `/flush_cache`). Handles target lookup, optional proxy pre-check, single-curl
+ * SSH execution, and HTTP status splitting.
+ */
+async function execNodeHttp({ ip, port, method, path, command, withAuth, adminKey, signal }) {
+  const socketPort = normalizePort(port)
+  const { nodes, proxyHealthUrl } = await readNodes()
+  const host = pickHost(ip, nodes)
+  if (host === '') {
+    return { ok: false, code: 'E_NO_NODE', error: 'nodes.json 里没有可查询的节点', ip: '', host: '', port: socketPort, ssh: null, command: '', cluster: 'other' }
+  }
+  const hit = nodes.find((node) => node.label === host || node.id === host)
+  const ssh = hit ? hit.ssh : `root@${host}`
+  const cluster = clusterOf(hit || { label: host })
+  const proxyHealth = await getProxyHealth(proxyHealthUrl)
+  const blocked = precheckNode(hit || { id: host, label: host, ssh, cluster }, proxyHealth)
+  if (blocked) {
+    return { ok: false, code: blocked.code, error: blocked.error, ip: host, host, port: socketPort, ssh, command, cluster }
+  }
+  const run = await runSsh(
+    makeSshNode(ssh),
+    command,
+    signal,
+    SERVER_INFO_TIMEOUT_MS,
+    withAuth ? { stdin: `${adminKey}\n` } : undefined,
+  )
+  if (!run.ok) {
+    return { ok: false, code: run.code, error: run.error, ip: host, host, port: socketPort, ssh, command, cluster }
+  }
+  const parsed = parseCurlOutput(run.stdout)
+  if (parsed.httpCode === '000' || parsed.httpCode === '') {
+    return {
+      ok: false,
+      code: 'E_NO_SERVER',
+      error: `${host}:${socketPort} 没有可用的 HTTP 服务（未连接或端口错误）`,
+      ip: host,
+      host,
+      port: socketPort,
+      ssh,
+      command,
+      cluster,
+    }
+  }
+  return {
+    ok: true,
+    ip: host,
+    host,
+    port: socketPort,
+    ssh,
+    command,
+    cluster,
+    body: parsed.body,
+    httpCode: parsed.httpCode,
+    extra: parsed.extra,
+  }
+}
+
+/**
  * Query `/server_info` over SSH on the node and shape the response. The node
  * reaches its own SGLang port on the LAN IP; loopback does not work because the
  * server binds only the node address.
  */
 async function collectServerInfo(ip, port, signal, adminKey) {
   const socketPort = normalizePort(port)
-  // An empty key falls back to the default.
   const key = (String(adminKey || '').trim() || DEFAULT_ADMIN_KEY)
-
   const { nodes } = await readNodes()
-  // An empty IP falls back to the first configured node.
   const host = pickHost(ip, nodes)
-  if (host === '') {
-    return { ok: false, code: 'E_NO_NODE', error: 'nodes.json 里没有可查询的节点', ip: '', ssh: null, command: '' }
-  }
-  const ssh = resolveSshTarget(nodes, host)
-  const command = buildServerInfoCommand(host, socketPort, key !== '')
-  const run = await runSsh(
-    makeSshNode(ssh),
+  const command = host ? buildServerInfoCommand(host, socketPort, key !== '') : ''
+  const res = await execNodeHttp({
+    ip,
+    port: socketPort,
+    method: 'GET',
+    path: '/server_info',
     command,
+    withAuth: key !== '',
+    adminKey: key,
     signal,
-    SERVER_INFO_TIMEOUT_MS,
-    key !== '' ? { stdin: `${key}\n` } : undefined,
-  )
-  // The command travels with the result so the UI can show exactly what ran.
-  if (!run.ok) return { ok: false, code: run.code, error: run.error, ip: host, ssh, command }
+  })
+  if (!res.ok) return { ok: false, code: res.code, error: res.error, ip: res.ip, ssh: res.ssh, command: res.command }
 
-  const parts = String(run.stdout || '').split('__NPU_SEP__')
-  const text = (parts[0] || '').trim()
-  const httpCode = (parts[1] || '').trim()
-  const etimes = (parts[2] || '').trim()
-
-  if (httpCode === '000' || httpCode === '') {
-    return {
-      ok: false,
-      code: 'E_NO_SERVER',
-      error: `${host}:${socketPort} 没有可用的 HTTP 服务（未连接或端口错误）`,
-      ip: host,
-      ssh,
-      command,
-    }
-  }
+  const { body: text, httpCode, extra: etimes, ssh, cluster } = res
   if (httpCode !== '200') {
     return {
       ok: false,
       code: 'E_HTTP',
-      error: `${host}:${socketPort}/server_info 返回 HTTP ${httpCode}`,
-      ip: host,
+      error: `${res.host}:${socketPort}/server_info 返回 HTTP ${httpCode}`,
+      ip: res.host,
       ssh,
       command,
     }
   }
   if (!text) {
-    return { ok: false, code: 'E_EMPTY', error: `${host}:${socketPort} 返回了空响应`, ip: host, ssh, command }
+    return { ok: false, code: 'E_EMPTY', error: `${res.host}:${socketPort} 返回了空响应`, ip: res.host, ssh, command }
   }
 
   let parsed
@@ -788,7 +1116,7 @@ async function collectServerInfo(ip, port, signal, adminKey) {
       code: 'E_PARSE',
       error: '无法解析 /server_info 输出',
       raw: text.slice(0, 800),
-      ip: host,
+      ip: res.host,
       ssh,
       command,
     }
@@ -875,7 +1203,7 @@ async function collectServerInfo(ip, port, signal, adminKey) {
       : null,
     raw: text.slice(0, 4000),
   }
-  return { ok: true, ip: host, info, ssh, command, cluster: clusterOfNode(nodes, host) }
+  return { ok: true, ip: res.host, info, ssh, command, cluster }
 }
 
 /** Which VPN cluster an IP belongs to, so the UI can explain a failed query. */
@@ -891,53 +1219,37 @@ function clusterOfNode(nodes, ip) {
  */
 async function collectFlush(ip, port, signal, adminKey) {
   const socketPort = normalizePort(port)
-  // An empty key falls back to the default admin key.
   const key = (String(adminKey || '').trim() || DEFAULT_ADMIN_KEY)
   const { nodes } = await readNodes()
   const host = pickHost(ip, nodes)
-  if (host === '') {
-    return { ok: false, code: 'E_NO_NODE', error: 'nodes.json 里没有可查询的节点', ip: '', ssh: null, command: '' }
-  }
-  const ssh = resolveSshTarget(nodes, host)
-  const command = buildFlushCommand(host, socketPort, true)
-  const run = await runSsh(
-    makeSshNode(ssh),
+  const command = host ? buildFlushCommand(host, socketPort, true) : ''
+  const res = await execNodeHttp({
+    ip,
+    port: socketPort,
+    method: 'POST',
+    path: '/flush_cache',
     command,
+    withAuth: true,
+    adminKey: key,
     signal,
-    SERVER_INFO_TIMEOUT_MS,
-    { stdin: `${key}\n` },
-  )
-  if (!run.ok) return { ok: false, code: run.code, error: run.error, ip: host, ssh, command }
+  })
+  if (!res.ok) return { ok: false, code: res.code, error: res.error, ip: res.ip, ssh: res.ssh, command: res.command }
 
-  const raw = String(run.stdout || '')
-  // curl -w appends "\n<status>" after the body.
-  const cut = raw.lastIndexOf('\n')
-  const body = cut >= 0 ? raw.slice(0, cut).trim() : raw.trim()
-  const status = cut >= 0 ? raw.slice(cut + 1).trim() : ''
-  if (status === '000' || status === '') {
-    return {
-      ok: false,
-      code: 'E_NO_SERVER',
-      error: `${host}:${socketPort} 没有可用的 HTTP 服务（未连接或端口错误）`,
-      ip: host,
-      ssh,
-      command,
-    }
-  }
+  const { body, httpCode: status, ssh } = res
   if (status !== '200') {
     return {
       ok: false,
       code: status === '403' ? 'E_FORBIDDEN' : 'E_HTTP',
       error:
         status === '403'
-          ? `${host}:${socketPort}/flush_cache 返回 HTTP 403（管理密钥不正确或未配置）`
-          : `${host}:${socketPort}/flush_cache 返回 HTTP ${status}${body ? `：${body.slice(0, 200)}` : ''}`,
-      ip: host,
+          ? `${res.host}:${socketPort}/flush_cache 返回 HTTP 403（管理密钥不正确或未配置）`
+          : `${res.host}:${socketPort}/flush_cache 返回 HTTP ${status}${body ? `：${body.slice(0, 200)}` : ''}`,
+      ip: res.host,
       ssh,
       command,
     }
   }
-  return { ok: true, ip: host, port: socketPort, message: body || 'Cache flushed.', ssh, command }
+  return { ok: true, ip: res.host, port: socketPort, message: body || 'Cache flushed.', ssh, command }
 }
 
 /** Startup phase durations (seconds); `startup_time` is a map, not an epoch. */
@@ -996,7 +1308,7 @@ function parseNodeIds(value) {
 }
 
 async function snapshot(signal, nodeId, nodeIds) {
-  const { nodes, warning } = await readNodes()
+  const { nodes, proxyHealthUrl, warning } = await readNodes()
   const allNodeIds = nodes.map((node) => node.id)
   const selected = Array.isArray(nodeIds)
     ? nodes.filter((node) => nodeIds.includes(node.id))
@@ -1006,28 +1318,63 @@ async function snapshot(signal, nodeId, nodeIds) {
   if (selected.length === 0 && nodeId) {
     return { ok: false, error: `nodes.json 中不存在节点 ${nodeId}` }
   }
-  const hosts = await Promise.all(
-    selected.map(async (node) => ({
-      id: node.id,
-      label: node.label,
-      ssh: node.ssh,
-      cluster: node.cluster || clusterOf(node),
-      ...(await collectNode(node, signal)),
-    })),
+  const proxyHealth = await getProxyHealth(proxyHealthUrl)
+  const hosts = await mapWithConcurrency(
+    selected,
+    MAX_CONCURRENT_SSH,
+    async (node) => {
+      const blocked = precheckNode(node, proxyHealth)
+      const collected = blocked || (await collectNode(node, signal))
+      return {
+        id: node.id,
+        label: node.label,
+        ssh: node.ssh,
+        cluster: node.cluster || clusterOf(node),
+        ...collected,
+      }
+    },
   )
-  // Group by cluster so the UI can show which VPN is reachable right now.
+  // Group by cluster with honest status distinguishing route loss from proxy/SSH failures.
   const clusters = []
   for (const host of hosts) {
     let group = clusters.find((item) => item.cluster === host.cluster)
     if (!group) {
-      group = { cluster: host.cluster, hosts: [], ok: 0, failed: 0 }
+      group = { cluster: host.cluster, hosts: [], ok: 0, failed: 0, status: 'online', reason: null }
       clusters.push(group)
     }
     group.hosts.push(host.id)
     if (host.ok) group.ok += 1
     else group.failed += 1
   }
-  return { ok: true, now: new Date().toISOString(), hosts, clusters, allNodeIds, nodesWarning: warning }
+  for (const group of clusters) {
+    const members = hosts.filter((host) => host.cluster === group.cluster)
+    const failed = members.filter((host) => !host.ok)
+    if (group.ok === members.length) {
+      group.status = 'online'
+      group.reason = null
+    } else if (group.ok > 0) {
+      group.status = 'partial'
+      group.reason = failed.find((host) => host.error)?.error || null
+    } else {
+      if (failed.length > 0 && failed.every((host) => host.code === 'E_ROUTE')) {
+        group.status = 'vpn_offline'
+      } else if (failed.some((host) => host.code === 'E_PROXY')) {
+        group.status = 'proxy_error'
+      } else {
+        group.status = 'error'
+      }
+      group.reason = failed.find((host) => host.error)?.error || null
+    }
+  }
+  return {
+    ok: true,
+    now: new Date().toISOString(),
+    hosts,
+    clusters,
+    allNodeIds,
+    nodesWarning: warning,
+    proxy: summarizeProxyHealth(proxyHealth),
+  }
 }
 
 /**
@@ -1059,34 +1406,25 @@ async function collectMetrics(ip, port, signal) {
   const socketPort = normalizePort(port)
   const { nodes } = await readNodes()
   const host = pickHost(ip, nodes)
-  if (host === '') {
-    return { ok: false, code: 'E_NO_NODE', error: 'nodes.json 里没有可查询的节点', ip: '', ssh: null, command: '' }
-  }
-  const ssh = resolveSshTarget(nodes, host)
-  const command = buildMetricsCommand(host, socketPort)
-  const run = await runSsh(makeSshNode(ssh), command, signal, SERVER_INFO_TIMEOUT_MS)
-  if (!run.ok) return { ok: false, code: run.code, error: run.error, ip: host, ssh, command }
+  const command = host ? buildMetricsCommand(host, socketPort) : ''
+  const res = await execNodeHttp({
+    ip,
+    port: socketPort,
+    method: 'GET',
+    path: '/metrics',
+    command,
+    withAuth: false,
+    signal,
+  })
+  if (!res.ok) return { ok: false, code: res.code, error: res.error, ip: res.ip, ssh: res.ssh, command: res.command }
 
-  const parts = String(run.stdout || '').split('__NPU_SEP__')
-  const body = (parts[0] || '').trim()
-  const httpCode = (parts[1] || '').trim()
-
-  if (httpCode === '000' || httpCode === '') {
-    return {
-      ok: false,
-      code: 'E_NO_SERVER',
-      error: `${host}:${socketPort} 没有可用的 HTTP 服务（未连接或端口错误）`,
-      ip: host,
-      ssh,
-      command,
-    }
-  }
+  const { body, httpCode, ssh, cluster } = res
   if (httpCode === '404') {
     return {
       ok: false,
       code: 'E_NO_METRICS',
-      error: `${host}:${socketPort}/metrics 返回 404：该服务未启用指标（启动时需加 --enable-metrics）`,
-      ip: host,
+      error: `${res.host}:${socketPort}/metrics 返回 404：该服务未启用指标（启动时需加 --enable-metrics）`,
+      ip: res.host,
       ssh,
       command,
     }
@@ -1095,14 +1433,14 @@ async function collectMetrics(ip, port, signal) {
     return {
       ok: false,
       code: 'E_HTTP',
-      error: `${host}:${socketPort}/metrics 返回 HTTP ${httpCode}`,
-      ip: host,
+      error: `${res.host}:${socketPort}/metrics 返回 HTTP ${httpCode}`,
+      ip: res.host,
       ssh,
       command,
     }
   }
   if (!body) {
-    return { ok: false, code: 'E_EMPTY', error: `${host}:${socketPort}/metrics 返回了空响应`, ip: host, ssh, command }
+    return { ok: false, code: 'E_EMPTY', error: `${res.host}:${socketPort}/metrics 返回了空响应`, ip: res.host, ssh, command }
   }
 
   const families = parsePrometheus(body)
@@ -1112,7 +1450,7 @@ async function collectMetrics(ip, port, signal) {
       code: 'E_PARSE',
       error: '无法解析 /metrics 输出（不是 Prometheus 文本格式）',
       raw: body.slice(0, 800),
-      ip: host,
+      ip: res.host,
       ssh,
       command,
     }
@@ -1120,10 +1458,10 @@ async function collectMetrics(ip, port, signal) {
 
   return {
     ok: true,
-    ip: host,
+    ip: res.host,
     ssh,
     command,
-    cluster: clusterOfNode(nodes, host),
+    cluster,
     data: { families, ...summariseMetrics(families) },
   }
 }
@@ -1295,9 +1633,69 @@ function jsonResponse(body, status = 200) {
   })
 }
 
+async function readJsonBody(request) {
+  if (!request) return null
+  if (typeof request.json === 'function') {
+    try {
+      const body = await request.json()
+      return body && typeof body === 'object' ? body : null
+    } catch {
+      return null
+    }
+  }
+  return new Promise((resolve) => {
+    const chunks = []
+    let total = 0
+    request.on('data', (chunk) => {
+      total += chunk.length
+      if (total > 64 * 1024) {
+        resolve(null)
+        return
+      }
+      chunks.push(chunk)
+    })
+    request.on('end', () => {
+      if (chunks.length === 0) {
+        resolve(null)
+        return
+      }
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        resolve(body && typeof body === 'object' ? body : null)
+      } catch {
+        resolve(null)
+      }
+    })
+    request.on('error', () => resolve(null))
+  })
+}
+
+async function dispatchApiRequest(pathname, searchParams, method, signal, request) {
+  if (pathname === FLUSH_ROUTE) {
+    let targets = searchParams.get('targets')
+    let adminKey = searchParams.get('admin_key')
+    if (targets === null && method === 'POST') {
+      const body = await readJsonBody(request)
+      if (body) {
+        if (targets === null && typeof body.targets === 'string') targets = body.targets
+        if (adminKey === null && typeof body.admin_key === 'string') adminKey = body.admin_key
+      }
+    }
+    return flushCache(signal, targets, adminKey)
+  }
+  if (pathname === SERVER_INFO_ROUTE) {
+    return serverInfo(signal, searchParams.get('ip'), searchParams.get('port'), searchParams.get('admin_key'))
+  }
+  if (pathname === METRICS_ROUTE) {
+    return metrics(signal, searchParams.get('ip'), searchParams.get('port'))
+  }
+  return snapshot(signal, searchParams.get('node'), parseNodeIds(searchParams.get('nodes')))
+}
+
 /** Fallback used only if this Harness build has no Connection Fetch registry. */
 function nodeHandler(request, response) {
-  const isFlush = request.method === 'POST' && new URL(request.url, 'http://npu-monitor.local').pathname === FLUSH_ROUTE
+  const url = new URL(request.url, 'http://npu-monitor.local')
+  const isFlush = request.method === 'POST' && url.pathname === FLUSH_ROUTE
   if (!isFlush && request.method !== 'GET' && request.method !== 'HEAD') {
     response.writeHead(405, { allow: 'GET, HEAD' })
     response.end()
@@ -1305,24 +1703,7 @@ function nodeHandler(request, response) {
   }
   const controller = new AbortController()
   request.on('close', () => controller.abort())
-  const url = new URL(request.url, 'http://npu-monitor.local')
-  const work = url.pathname === FLUSH_ROUTE
-    ? flushCache(controller.signal, url.searchParams.get('targets'), url.searchParams.get('admin_key'))
-    : url.pathname === SERVER_INFO_ROUTE
-      ? serverInfo(
-          controller.signal,
-          url.searchParams.get('ip'),
-          url.searchParams.get('port'),
-          url.searchParams.get('admin_key'),
-        )
-      : url.pathname === METRICS_ROUTE
-        ? metrics(controller.signal, url.searchParams.get('ip'), url.searchParams.get('port'))
-        : snapshot(
-            controller.signal,
-            url.searchParams.get('node'),
-            parseNodeIds(url.searchParams.get('nodes')),
-          )
-  work
+  dispatchApiRequest(url.pathname, url.searchParams, request.method, controller.signal, request)
     .then((body) => {
       if (response.writableEnded) return
       const payload = JSON.stringify(body)
@@ -1341,90 +1722,47 @@ function nodeHandler(request, response) {
 }
 
 export function apply(ctx) {
+  ctx.effect(() => () => {
+    for (const entry of inflightCollect.values()) {
+      entry.controller.abort()
+    }
+    inflightCollect.clear()
+    for (const child of activeChildren) {
+      killProcessTree(child)
+    }
+    activeChildren.clear()
+  }, 'npu-monitor: cleanup active subprocesses')
+
   const registry = ctx.connection && ctx.connection.fetch
 
   if (registry && typeof registry.register === 'function') {
-    // The Connection Fetch service owns routing and auth; each route is a
-    // separate registration so a disposal removes exactly its own handler.
-    ctx.effect(() => registry.register({
-      path: ROUTE,
-      methods: ['GET'],
-      requestBody: 'buffered',
-      fetch: async (request) => {
-        try {
-          const url = new URL(request.url, 'http://npu-monitor.local')
-          return jsonResponse(await snapshot(
-            request.signal,
-            url.searchParams.get('node'),
-            parseNodeIds(url.searchParams.get('nodes')),
-          ))
-        } catch (error) {
-          return jsonResponse({ ok: false, error: `采集失败：${messageOf(error)}` }, 500)
-        }
-      },
-    }), 'npu-monitor: /snapshot')
-    ctx.effect(() => registry.register({
-      path: SERVER_INFO_ROUTE,
-      methods: ['GET'],
-      requestBody: 'buffered',
-      fetch: async (request) => {
-        try {
-          const url = new URL(request.url, 'http://npu-monitor.local')
-          return jsonResponse(await serverInfo(
-            request.signal,
-            url.searchParams.get('ip'),
-            url.searchParams.get('port'),
-            url.searchParams.get('admin_key'),
-          ))
-        } catch (error) {
-          return jsonResponse({ ok: false, error: `采集失败：${messageOf(error)}` }, 500)
-        }
-      },
-    }), 'npu-monitor: /server-info')
-    ctx.effect(() => registry.register({
-      path: FLUSH_ROUTE,
-      methods: ['POST'],
-      requestBody: 'buffered',
-      fetch: async (request) => {
-        try {
-          const url = new URL(request.url, 'http://npu-monitor.local')
-          let targets = url.searchParams.get('targets')
-          let adminKey = url.searchParams.get('admin_key')
-          if (targets === null && request.method === 'POST') {
-            // Also accept a JSON body so the key stays out of the URL/logs.
-            try {
-              const body = await request.json()
-              if (body && typeof body === 'object') {
-                if (targets === null && typeof body.targets === 'string') targets = body.targets
-                if (adminKey === null && typeof body.admin_key === 'string') adminKey = body.admin_key
-              }
-            } catch {
-              /* no body is fine when the query string carried everything */
-            }
+    const routes = [
+      { path: ROUTE, methods: ['GET'], label: 'npu-monitor: /snapshot', errPrefix: '采集失败' },
+      { path: SERVER_INFO_ROUTE, methods: ['GET'], label: 'npu-monitor: /server-info', errPrefix: '采集失败' },
+      { path: FLUSH_ROUTE, methods: ['POST'], label: 'npu-monitor: /flush-cache', errPrefix: '清缓存失败' },
+      { path: METRICS_ROUTE, methods: ['GET'], label: 'npu-monitor: /metrics', errPrefix: '采集失败' },
+    ]
+    for (const route of routes) {
+      ctx.effect(() => registry.register({
+        path: route.path,
+        methods: route.methods,
+        requestBody: 'buffered',
+        fetch: async (request) => {
+          try {
+            const url = new URL(request.url, 'http://npu-monitor.local')
+            return jsonResponse(await dispatchApiRequest(
+              url.pathname,
+              url.searchParams,
+              request.method,
+              request.signal,
+              request,
+            ))
+          } catch (error) {
+            return jsonResponse({ ok: false, error: `${route.errPrefix}：${messageOf(error)}` }, 500)
           }
-          return jsonResponse(await flushCache(request.signal, targets, adminKey))
-        } catch (error) {
-          return jsonResponse({ ok: false, error: `清缓存失败：${messageOf(error)}` }, 500)
-        }
-      },
-    }), 'npu-monitor: /flush-cache')
-    ctx.effect(() => registry.register({
-      path: METRICS_ROUTE,
-      methods: ['GET'],
-      requestBody: 'buffered',
-      fetch: async (request) => {
-        try {
-          const url = new URL(request.url, 'http://npu-monitor.local')
-          return jsonResponse(await metrics(
-            request.signal,
-            url.searchParams.get('ip'),
-            url.searchParams.get('port'),
-          ))
-        } catch (error) {
-          return jsonResponse({ ok: false, error: `采集失败：${messageOf(error)}` }, 500)
-        }
-      },
-    }), 'npu-monitor: /metrics')
+        },
+      }), route.label)
+    }
     return
   }
 

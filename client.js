@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
     const LEASE_MS = 10 * 60 * 1000
     // Startup always fetches immediately; subsequent polls use the slowest rate.
     const POLL_MS = 8000
-    const FETCH_TIMEOUT_MS = 20000
+    const FETCH_TIMEOUT_MS = 16000
     const ROUTE = 'api/npu-monitor/snapshot'
     const METRICS_ROUTE = 'api/npu-monitor/metrics'
     /** A /metrics exposition is long; show this many lines, then a count. */
@@ -47,17 +47,25 @@ window.__ModuleLoader__.load({
       E_OUTPUT: 'errOutput',
       E_SSH: 'errSsh',
       E_PARSE: 'errParse',
+      E_PROXY: 'errProxy',
+      E_ROUTE: 'errRoute',
+      E_AUTH: 'errAuth',
     }
 
     const EN = {
       title: 'NPU usage',
       stop: 'Stop',
+      refreshAll: 'Refresh all',
+      refreshAllTitle: 'Refresh all nodes and restart every 10-minute timer',
       refreshingNode: 'Refreshing…',
       refreshNodeTitle: 'Refresh {host} only and restart its 10-minute timer',
       retry: 'Retry',
       retryTitle: 'Retry collection',
       started: 'Monitoring',
       loading: 'Collecting…',
+      paused: 'Paused',
+      updatedAt: 'Updated {time}',
+      lastUpdatedAt: 'Last updated {time}',
       stoppedManual: 'Stopped manually',
       stoppedTimeout: 'Stopped automatically after 10 minutes without activity',
       copyPid: 'Copy PID',
@@ -71,6 +79,9 @@ window.__ModuleLoader__.load({
       errOutput: 'npu-smi output is too large',
       errSsh: 'SSH connection failed',
       errParse: 'Could not parse npu-smi output; adjust command in nodes.json',
+      errProxy: 'Local proxy unavailable or saturated',
+      errRoute: 'Not reachable from the current VPN route',
+      errAuth: 'SSH authentication or host key verification failed',
       nodesWarning: 'nodes.json is invalid; using the built-in node list',
       clusterA3: 'A3',
       clusterA5: 'A5',
@@ -79,6 +90,11 @@ window.__ModuleLoader__.load({
       clusterA5Title: 'A5 cluster',
       clusterOnline: '{ok}/{total} online',
       clusterOffline: 'VPN not connected',
+      clusterProxyError: 'Proxy error',
+      clusterError: '{ok}/{total} online',
+      clusterPaused: '{state} · Paused',
+      refreshCluster: 'Refresh',
+      refreshClusterTitle: 'Refresh all {cluster} nodes and restart their 10-minute timers',
       clusterHintA3: 'Not reachable from the current route; switch to the A3 side and refresh.',
       clusterHintA5: 'Not reachable from the current route; switch to the A5 side and refresh.',
       aicore: 'AICore',
@@ -118,7 +134,9 @@ window.__ModuleLoader__.load({
       svcTargetLabel: 'Server',
       svcTargetPlaceholder: 'IP:port (empty = first node in nodes.json)',
       svcRecentTitle: 'Recently used',
+      svcActiveNodes: 'Active nodes',
       svcRecentEmpty: 'No history yet',
+      svcNoFields: 'No populated fields.',
       svcRecentKeysTitle: 'Recent admin keys',
       svcAdminKeyLabel: 'Admin key',
       svcAdminKeyPlaceholder: 'SGLANG_ADMIN_API_KEY (optional)',
@@ -189,12 +207,17 @@ window.__ModuleLoader__.load({
     const ZH = {
       title: 'NPU 占用',
       stop: '停止',
+      refreshAll: '全部刷新',
+      refreshAllTitle: '刷新全部节点并重置所有卡片的 10 分钟计时',
       refreshingNode: '刷新中…',
       refreshNodeTitle: '只刷新 {host} 并重置该卡片的 10 分钟计时',
       retry: '重试',
       retryTitle: '重新采集',
       started: '监控中',
       loading: '正在采集…',
+      paused: '已暂停',
+      updatedAt: '更新于 {time}',
+      lastUpdatedAt: '最后更新 {time}',
       stoppedManual: '已手动停止',
       stoppedTimeout: '10 分钟无操作，已自动停止',
       copyPid: '复制 PID',
@@ -208,6 +231,9 @@ window.__ModuleLoader__.load({
       errOutput: 'npu-smi 输出过大',
       errSsh: 'SSH 连接失败',
       errParse: '无法解析 npu-smi 输出，可在 nodes.json 中修改 command',
+      errProxy: '本地代理异常或连接池已满',
+      errRoute: '当前 VPN 路由不可达',
+      errAuth: 'SSH 认证或主机密钥校验失败',
       nodesWarning: 'nodes.json 配置有误，当前使用内置节点列表',
       clusterA3: 'A3',
       clusterA5: 'A5',
@@ -216,6 +242,11 @@ window.__ModuleLoader__.load({
       clusterA5Title: 'A5 集群',
       clusterOnline: '{ok}/{total} 在线',
       clusterOffline: 'VPN 未连接',
+      clusterProxyError: '本地代理异常',
+      clusterError: '{ok}/{total} 在线',
+      clusterPaused: '{state} · 已暂停',
+      refreshCluster: '刷新',
+      refreshClusterTitle: '刷新 {cluster} 全部节点并重置它们的 10 分钟计时',
       clusterHintA3: '当前路由此侧不可达：切到 A3 侧后点刷新。',
       clusterHintA5: '当前路由此侧不可达：切到 A5 侧后点刷新。',
       aicore: 'AICore',
@@ -255,7 +286,9 @@ window.__ModuleLoader__.load({
       svcTargetLabel: '服务器',
       svcTargetPlaceholder: 'IP:端口（留空则用 nodes.json 第一个节点）',
       svcRecentTitle: '最近使用',
+      svcActiveNodes: '当前节点',
       svcRecentEmpty: '暂无历史记录',
+      svcNoFields: '暂无有效字段。',
       svcRecentKeysTitle: '最近的管理密钥',
       svcAdminKeyLabel: '管理密钥',
       svcAdminKeyPlaceholder: 'SGLANG_ADMIN_API_KEY（可选）',
@@ -324,39 +357,55 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.npu-mon { box-sizing: border-box; display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; padding: clamp(14px, 2vw, 26px) clamp(16px, 3vw, 40px) 0; color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size-secondary, 13px); line-height: 1.45; --npu-blue: oklch(66% 0.08 250); --npu-blue-deep: oklch(48% 0.1 250); --npu-blue-hover: oklch(54% 0.1 250); --npu-on-blue: oklch(96% 0.01 250); --npu-green: oklch(65% 0.09 150); --npu-red: oklch(60% 0.12 25); --npu-metric-lo: oklch(45% 0.06 250); --npu-metric-hi: oklch(40% 0.12 250); --npu-head-h: 32px; }
-body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-metric-hi: oklch(80% 0.1 250); }
+.npu-mon { box-sizing: border-box; display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; padding: clamp(14px, 2vw, 24px) clamp(16px, 3vw, 40px) 0; color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size-secondary, 13px); line-height: 1.45; --npu-blue: oklch(66% 0.08 250); --npu-blue-deep: oklch(48% 0.1 250); --npu-blue-hover: oklch(54% 0.1 250); --npu-accent-text: oklch(45% 0.12 250); --npu-on-blue: oklch(96% 0.01 250); --npu-green: oklch(65% 0.09 150); --npu-green-text: oklch(44% 0.11 150); --npu-hbm: oklch(60% 0.1 170); --npu-amber: oklch(66% 0.14 70); --npu-amber-text: oklch(48% 0.12 65); --npu-red: oklch(60% 0.12 25); --npu-metric-lo: oklch(45% 0.06 250); --npu-metric-hi: oklch(40% 0.12 250); --npu-head-h: 32px; }
+body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu-green-text: oklch(72% 0.11 150); --npu-hbm: oklch(68% 0.09 170); --npu-amber: oklch(74% 0.13 75); --npu-amber-text: oklch(78% 0.11 75); --npu-metric-lo: oklch(70% 0.05 250); --npu-metric-hi: oklch(80% 0.1 250); }
 .npu-mon *, .npu-mon *::before { box-sizing: border-box; }
-/* The page header stays quiet; refresh actions live on their node cards. */
-.npu-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; width: 100%; max-width: 1440px; min-height: var(--npu-head-h); margin: 0 auto; padding-bottom: 14px; }
-.npu-title { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--dsw-alias-label-primary); font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) + 2px); font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
-.npu-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-button-elevated-fill); color: var(--dsw-alias-label-primary); border-radius: var(--dsw-radius-md, 8px); padding: 5px 12px; font: inherit; font-size: inherit; line-height: 1.3; cursor: pointer; }
+/* The page header stays quiet; per-node refresh actions stay on their cards. */
+.npu-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; width: 100%; max-width: 1440px; min-height: var(--npu-head-h); margin: 0 auto; padding-bottom: 12px; }
+.npu-head-main { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.npu-title { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--dsw-alias-label-primary); font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) + 2px); font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.npu-head-tools { flex: none; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.npu-head-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--npu-green); }
+.npu-head-dot.paused { background: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.npu-session-state { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.npu-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 30px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-button-elevated-fill); color: var(--dsw-alias-label-primary); border-radius: var(--dsw-radius-md, 8px); padding: 4px 11px; font: inherit; font-size: inherit; line-height: 1.3; cursor: pointer; }
 .npu-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .npu-btn.primary { background: var(--npu-blue-deep); border-color: transparent; color: var(--npu-on-blue); }
 .npu-btn.primary:hover { background: var(--npu-blue-hover); }
 .npu-btn:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
+.npu-refresh-all { min-height: 28px; padding: 4px 10px; font-size: 12px; }
+.npu-refresh-all:disabled { cursor: progress; opacity: .65; }
 .npu-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--npu-green); }
 .npu-dot.err { background: var(--npu-red); }
 .npu-body { flex: 1 1 auto; min-height: 0; width: 100%; overflow: auto; scrollbar-gutter: stable; }
 .npu-body-inner { width: 100%; max-width: 1440px; min-height: 100%; margin: 0 auto; padding-bottom: 24px; }
-.npu-warn { margin: 0 auto 10px; max-width: 1440px; color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 70%, var(--dsw-alias-label-secondary)); }
+.npu-warn { margin: 0 auto 10px; max-width: 1440px; color: var(--npu-amber-text); }
 .npu-err { color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
-.npu-global-err { width: 100%; max-width: 1440px; margin: -8px auto 12px; }
-.npu-global-err { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.npu-global-err { width: 100%; max-width: 1440px; margin: -4px auto 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .npu-error-retry { flex: none; }
-.npu-session-state { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .npu-loading { padding: 18px 2px; color: var(--dsw-alias-label-secondary); }
 .npu-hosts { display: flex; flex-direction: column; gap: 16px; }
 .npu-cluster { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.npu-cluster-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding-bottom: 6px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+.npu-cluster-head { display: flex; align-items: center; gap: 10px; min-width: 0; padding-bottom: 6px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
 .npu-cluster-name { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
 .npu-cluster-state { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
-.npu-cluster-state.online { color: var(--dsw-alias-state-success-primary, oklch(45% 0.1 150)); }
-.npu-cluster-state.warn { color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 70%, var(--dsw-alias-label-secondary)); }
-.npu-cluster-hosts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); align-items: start; gap: 14px; }
-.npu-cluster-hint { padding: 10px 12px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); color: var(--dsw-alias-label-secondary); }
+.npu-cluster-state.online { color: var(--npu-green-text); }
+.npu-cluster-state.warn { color: var(--npu-amber-text); }
+.npu-cluster-state.err { color: var(--dsw-alias-state-error-primary); }
+.npu-cluster-refresh { margin-left: auto; min-height: 24px; padding: 2px 8px; font-size: 12px; border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
+.npu-cluster-refresh:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.npu-cluster-refresh:disabled { cursor: progress; opacity: .6; }
+.npu-cluster-refresh svg, .npu-refresh-all svg { display: block; width: 14px; height: 14px; flex: none; }
+.npu-cluster-hosts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); align-items: stretch; gap: 12px; }
+.npu-cluster-hint { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); background: color-mix(in oklch, var(--dsw-alias-bg-layer-1) 50%, var(--dsw-alias-card-fill)); color: var(--dsw-alias-label-secondary); }
+.npu-cluster-hint.err { border-color: color-mix(in oklch, var(--dsw-alias-state-error-primary) 45%, var(--dsw-alias-border-l2)); color: var(--dsw-alias-state-error-primary); }
+.npu-offline-hosts { display: flex; flex-wrap: wrap; gap: 6px; }
+.npu-offline-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: var(--dsw-alias-card-fill); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11.5px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.npu-offline-pill:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.npu-offline-pill:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
+.npu-offline-pill:disabled { cursor: progress; opacity: .6; }
 .npu-cluster.offline .npu-cluster-name { opacity: .7; }
-.npu-host { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 14px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); background: var(--dsw-alias-card-fill); padding: clamp(12px, 1.6vw, 18px); }
+.npu-host { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); background: var(--dsw-alias-card-fill); padding: clamp(12px, 1.5vw, 16px); transition: background .2s ease, border-color .2s ease; }
 .npu-host.loading::after {
   content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px;
   background: conic-gradient(from var(--npu-angle, 0deg),
@@ -373,52 +422,73 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
   animation: npu-trace var(--npu-refresh-duration, 2400ms) linear infinite;
 }
 .npu-host.refreshing::after { animation-duration: 1150ms; }
+/* Timed-out / paused cards: visually recessed and desaturated while keeping
+   all last-known bars, metrics, workloads, and errors readable. Refresh stays crisp. */
+.npu-host.stale { background: color-mix(in oklch, var(--dsw-alias-bg-layer-1) 72%, var(--dsw-alias-card-fill)); border-color: var(--dsw-alias-border-l1); }
+.npu-host.stale .npu-dot { background: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.npu-host.stale .npu-name { color: var(--dsw-alias-label-secondary); }
+.npu-host.stale .npu-metrics > span { color: var(--dsw-alias-label-secondary) !important; font-weight: 500 !important; }
+.npu-host.stale .npu-bars { filter: grayscale(1); opacity: .74; }
+.npu-host.stale .npu-tags { filter: grayscale(1); opacity: .82; }
+.npu-host.stale .npu-tag { border-left-color: var(--dsw-alias-border-l2); background: color-mix(in oklch, var(--dsw-alias-bg-layer-1) 65%, transparent); }
+.npu-host.stale .npu-tag-name { color: var(--dsw-alias-label-secondary); }
+.npu-host.stale .npu-host-err { color: var(--dsw-alias-label-secondary); }
+.npu-host.stale .npu-node-refresh { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-button-elevated-fill); color: var(--dsw-alias-label-primary); }
+.npu-host.stale .npu-node-refresh:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.npu-stale-badge { flex: none; padding: 1px 6px; border-radius: 999px; background: color-mix(in oklch, var(--dsw-alias-border-l2) 55%, transparent); color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 500; line-height: 1.4; white-space: nowrap; }
+.npu-cluster.stale .npu-cluster-state { color: var(--dsw-alias-label-secondary); }
+.npu-cluster.stale .npu-cluster-refresh { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-button-elevated-fill); color: var(--dsw-alias-label-primary); }
+.npu-cluster.stale .npu-cluster-refresh:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.npu-cluster.stale .npu-cluster-hint { opacity: .8; filter: grayscale(0.8); }
 .npu-host-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
 .npu-host-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .npu-name { min-width: 0; font-size: calc(var(--dsh-content-font-size, 15px) + 1px); font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .npu-host-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
-.npu-metrics { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
-.npu-node-refresh { width: 30px; min-height: 30px; padding: 0; border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
+.npu-metrics { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.npu-node-refresh { width: 28px; min-height: 28px; padding: 0; border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
 .npu-node-refresh:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .npu-node-refresh svg { display: block; width: 15px; height: 15px; }
 .npu-node-refresh:disabled { cursor: progress; opacity: .65; }
-.npu-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(16px, 1fr)); align-items: end; gap: clamp(4px, .7vw, 8px); min-width: 0; padding-top: 2px; }
-.npu-chip { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+@keyframes npu-spin { to { transform: rotate(360deg); } }
+.npu-node-refresh[aria-busy="true"] svg, .npu-cluster-refresh[aria-busy="true"] svg, .npu-refresh-all[aria-busy="true"] svg { animation: npu-spin .9s linear infinite; }
+.npu-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(16px, 1fr)); align-items: end; gap: clamp(4px, .65vw, 7px); min-width: 0; padding-top: 2px; }
+.npu-chip { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .npu-chip-id { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.2; text-align: center; font-variant-numeric: tabular-nums; }
 .npu-chip:hover .npu-chip-id { color: var(--dsw-alias-label-primary); }
-.npu-track { position: relative; height: clamp(64px, 9vh, 96px); background: color-mix(in oklch, var(--dsw-alias-border-l2) 38%, var(--dsw-alias-card-fill)); border-radius: 5px 5px 3px 3px; overflow: hidden; }
+.npu-chip:hover .npu-track { background: color-mix(in oklch, var(--dsw-alias-border-l2) 55%, var(--dsw-alias-card-fill)); }
+.npu-track { position: relative; height: clamp(56px, 8vh, 84px); background: color-mix(in oklch, var(--dsw-alias-border-l2) 38%, var(--dsw-alias-card-fill)); border-radius: 5px 5px 3px 3px; overflow: hidden; }
 .npu-track > i { position: absolute; left: 0; right: 0; bottom: 0; display: block; border-radius: 5px 5px 3px 3px; transition: height .45s cubic-bezier(.2, .8, .2, 1); }
-.npu-hbm { height: 5px; border-radius: 3px; background: var(--dsw-alias-interactive-bg-hover); }
-.npu-hbm.on { background: var(--npu-green); }
-@media (prefers-reduced-motion: reduce) { .npu-track > i { transition: none; } }
+.npu-hbm { position: relative; height: 5px; border-radius: 3px; background: color-mix(in oklch, var(--dsw-alias-border-l2) 45%, var(--dsw-alias-card-fill)); overflow: hidden; }
+.npu-hbm > i { position: absolute; left: 0; top: 0; bottom: 0; display: block; border-radius: 3px; background: var(--npu-hbm); transition: width .45s cubic-bezier(.2, .8, .2, 1); }
+.npu-hbm > i.high { background: var(--npu-amber); }
+@media (prefers-reduced-motion: reduce) { .npu-track > i, .npu-hbm > i, .npu-host { transition: none; } .npu-node-refresh[aria-busy="true"] svg, .npu-cluster-refresh[aria-busy="true"] svg, .npu-refresh-all[aria-busy="true"] svg { animation: none; } }
 .npu-tags { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; min-width: 0; }
-.npu-tag { flex: 1 1 210px; min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-left: 2px solid color-mix(in oklch, var(--npu-blue) 65%, var(--dsw-alias-border-l2)); border-radius: 7px; background: color-mix(in oklch, var(--npu-blue) 6%, var(--dsw-alias-card-fill)); color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-.npu-tag.warn { color: color-mix(in oklch, var(--dsw-alias-state-warn-primary) 70%, var(--dsw-alias-label-secondary)); }
-.npu-pid { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 5px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-variant-numeric: tabular-nums; }
+.npu-tag { flex: 1 1 210px; min-width: 0; max-width: 100%; padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l2); border-left: 2px solid color-mix(in oklch, var(--npu-blue) 65%, var(--dsw-alias-border-l2)); border-radius: 7px; background: color-mix(in oklch, var(--npu-blue) 6%, var(--dsw-alias-card-fill)); color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.npu-tag-name { color: var(--dsw-alias-label-primary); font-weight: 500; line-height: 1.35; }
+.npu-tag.warn { color: var(--npu-amber-text); border-left-color: color-mix(in oklch, var(--npu-amber) 70%, var(--dsw-alias-border-l2)); }
+.npu-pid { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; font-size: 11.5px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-variant-numeric: tabular-nums; }
 .npu-copy { display: inline-flex; align-items: center; padding: 2px 4px; border: 0; border-radius: 4px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .npu-copy:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .npu-copy:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
-.npu-copy.done { color: var(--npu-green); }
+.npu-copy.done { color: var(--npu-green-text); }
 .npu-host-err { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.npu-host-err-detail { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .npu-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-/* Service-config query button */
-.npu-svc { flex: none; display: inline-flex; align-items: center; justify-content: center; min-height: 32px; border: 1px solid color-mix(in oklch, var(--npu-green) 45%, var(--dsw-alias-border-l2)); background: color-mix(in oklch, var(--npu-green) 8%, var(--dsw-alias-button-elevated-fill)); color: var(--dsw-alias-label-primary); border-radius: var(--dsw-radius-md, 8px); padding: 5px 14px; font: inherit; font-size: inherit; line-height: 1.3; cursor: pointer; font-variant-numeric: tabular-nums; }
-.npu-svc:hover { background: color-mix(in oklch, var(--npu-green) 16%, var(--dsw-alias-interactive-bg-hover)); }
+/* Service-config query buttons */
+.npu-svc { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; min-height: 30px; border: 1px solid color-mix(in oklch, var(--npu-blue) 45%, var(--dsw-alias-border-l2)); background: color-mix(in oklch, var(--npu-blue) 8%, var(--dsw-alias-button-elevated-fill)); color: var(--dsw-alias-label-primary); border-radius: var(--dsw-radius-md, 8px); padding: 4px 12px; font: inherit; font-size: 12.5px; line-height: 1.3; cursor: pointer; font-variant-numeric: tabular-nums; }
+.npu-svc:hover { background: color-mix(in oklch, var(--npu-blue) 16%, var(--dsw-alias-interactive-bg-hover)); }
+.npu-svc.warn { border-color: color-mix(in oklch, var(--npu-amber) 50%, var(--dsw-alias-border-l2)); background: color-mix(in oklch, var(--npu-amber) 10%, var(--dsw-alias-button-elevated-fill)); color: var(--npu-amber-text); }
+.npu-svc.warn:hover { background: color-mix(in oklch, var(--npu-amber) 18%, var(--dsw-alias-interactive-bg-hover)); }
 .npu-svc:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
-/* Busy: a highlight travels around the button's rounded border. The ::after
-   ring is a conic gradient clipped to a 1px frame by the padding-box mask, so
-   only the border lights up; rotating its --npu-angle sweeps the light along
-   the actual rounded-rectangle edge. */
-.npu-svc { position: relative; }
-.npu-svc:disabled { cursor: progress; color: var(--dsw-alias-label-secondary); border-color: transparent; background: var(--dsw-alias-button-elevated-fill); }
+.npu-svc:disabled { cursor: progress; color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l1); background: var(--dsw-alias-button-elevated-fill); }
 .npu-svc.loading::after {
   content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px;
   background: conic-gradient(from var(--npu-angle, 0deg),
     transparent 0deg,
     transparent 250deg,
-    color-mix(in oklch, var(--npu-green) 55%, transparent) 300deg,
-    var(--npu-green) 345deg,
-    var(--npu-green) 360deg);
+    color-mix(in oklch, var(--npu-blue) 55%, transparent) 300deg,
+    var(--npu-blue) 345deg,
+    var(--npu-blue) 360deg);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -426,9 +496,16 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
   pointer-events: none;
   animation: npu-trace 1.15s linear infinite;
 }
+.npu-svc.warn.loading::after {
+  background: conic-gradient(from var(--npu-angle, 0deg),
+    transparent 0deg,
+    transparent 250deg,
+    color-mix(in oklch, var(--npu-amber) 55%, transparent) 300deg,
+    var(--npu-amber) 345deg,
+    var(--npu-amber) 360deg);
+}
 @property --npu-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
 @keyframes npu-trace { to { --npu-angle: 360deg; } }
-/* Fallback where @property/registered angles are unsupported: rotate the ring. */
 @supports not (background: conic-gradient(from var(--npu-angle, 0deg), red, blue)) {
   .npu-svc.loading::after { animation: npu-trace-fallback 1.15s linear infinite; }
   .npu-host.loading::after { animation: none; opacity: .65; }
@@ -437,8 +514,11 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
 @media (prefers-reduced-motion: reduce) {
   .npu-svc.loading::after {
     animation: none;
-    background: color-mix(in oklch, var(--npu-green) 45%, transparent);
+    background: color-mix(in oklch, var(--npu-blue) 45%, transparent);
     opacity: .85;
+  }
+  .npu-svc.warn.loading::after {
+    background: color-mix(in oklch, var(--npu-amber) 45%, transparent);
   }
   .npu-host.loading::after {
     animation: none;
@@ -447,41 +527,48 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
   }
 }
 /* Output buffer below the host cards */
-.npu-buffer { width: 100%; max-width: 1440px; margin: 14px auto 0; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); background: color-mix(in oklch, var(--dsw-alias-bg-layer-1) 96%, var(--npu-blue)); }
-.npu-buffer-head { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding: 9px 14px; border-bottom: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-card-fill); border-radius: var(--dsw-radius-lg, 12px) var(--dsw-radius-lg, 12px) 0 0; }
+.npu-buffer { width: 100%; max-width: 1440px; margin: 16px auto 0; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); background: color-mix(in oklch, var(--dsw-alias-bg-layer-1) 96%, var(--npu-blue)); }
+.npu-buffer-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding: 9px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-card-fill); border-radius: var(--dsw-radius-lg, 12px) var(--dsw-radius-lg, 12px) 0 0; }
+.npu-buffer-head-left { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
 .npu-buffer-title { display: inline-flex; align-items: center; gap: 7px; margin: 0; color: var(--dsw-alias-label-primary); font-size: inherit; font-weight: 600; }
-.npu-buffer-hint { color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
-.npu-buffer-body { display: flex; flex-direction: column; gap: 12px; padding: 10px 14px; border-radius: 0 0 var(--dsw-radius-lg, 12px) var(--dsw-radius-lg, 12px); }
-.npu-buffer-empty { padding: 6px 0; color: var(--dsw-alias-label-secondary); }
+.npu-buffer-hint { color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.npu-svc-bar { position: relative; z-index: 2; padding: 9px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); background: color-mix(in oklch, var(--dsw-alias-card-fill) 65%, var(--dsw-alias-bg-layer-1)); }
+.npu-buffer-body { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; border-radius: 0 0 var(--dsw-radius-lg, 12px) var(--dsw-radius-lg, 12px); }
+.npu-buffer-empty { padding: 4px 0; color: var(--dsw-alias-label-secondary); font-size: 12.5px; }
 .npu-buffer-group { min-width: 0; display: flex; flex-direction: column; gap: 8px; padding-bottom: 4px; }
 .npu-buffer-group + .npu-buffer-group { padding-top: 14px; border-top: 1px dashed var(--dsw-alias-border-l2); }
+.npu-buffer-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 10px 12px; align-items: start; }
 .npu-buffer-sec { min-width: 0; }
 .npu-buffer-sec-title { padding: 2px 2px 4px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
-.npu-buffer-host { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; padding: 5px 8px; color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
-.npu-buffer-host small { color: var(--dsw-alias-label-secondary); font-weight: 400; font-size: 11px; font-variant-numeric: tabular-nums; }
+.npu-buffer-host { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; padding: 2px 2px; color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.npu-buffer-host-main { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.npu-buffer-host-meta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; color: var(--dsw-alias-label-secondary); font-weight: 400; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.npu-method-badge { display: inline-flex; align-items: center; padding: 1px 6px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 5px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font-family: var(--dsw-font-family-mono, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace); font-size: 11px; font-weight: 500; }
 .npu-buffer-node-err { padding: 5px 8px 7px; color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
-.npu-buffer-ok { padding: 5px 8px 7px; color: var(--npu-green); overflow-wrap: anywhere; }
+.npu-buffer-ok { padding: 5px 8px 7px; color: var(--npu-green-text); overflow-wrap: anywhere; }
 .npu-buffer-kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 0; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); font-size: 12.5px; line-height: 1.55; }
 .npu-buffer-kv > dt { color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .npu-buffer-kv > dd { margin: 0; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .npu-buffer-kv > dd.mono { font-family: var(--dsw-font-family-mono, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace); font-size: 12px; }
-.npu-buffer-kv > dd.sec { color: var(--npu-blue-deep); font-weight: 600; }
+.npu-buffer-kv > dd.sec { color: var(--npu-accent-text); font-weight: 600; }
+.npu-metrics-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.npu-metric-tile { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
+.npu-metric-k { color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.npu-metric-v { color: var(--dsw-alias-label-primary); font-size: 15px; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 /* Full /metrics exposition: folded by default, monospace, capped height. */
-.npu-metrics-all { margin-top: 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
+.npu-metrics-all { margin-top: 4px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
 .npu-metrics-all > summary { padding: 6px 12px; color: var(--dsw-alias-label-secondary); font-size: 12px; cursor: pointer; user-select: none; }
 .npu-metrics-all > summary:hover { color: var(--dsw-alias-label-primary); }
 .npu-metrics-all > summary:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: -2px; border-radius: 8px; }
 .npu-metrics-raw { max-height: 260px; margin: 0 12px; padding: 0 0 8px; overflow: auto; color: var(--dsw-alias-label-secondary); font-family: var(--dsw-font-family-mono, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace); font-size: 11.5px; line-height: 1.5; white-space: pre; font-variant-numeric: tabular-nums; }
 .npu-metrics-more { padding: 0 12px 8px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11.5px; }
-.npu-buffer-tools { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
 .npu-svc-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; }
+.npu-svc-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .npu-svc-field { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.npu-svc-label { flex: none; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
-/* The menu is absolutely positioned inside .npu-combo so it lines up exactly
-   with the input's edges, independent of the inline label before it. */
+.npu-svc-label { flex: none; color: var(--dsw-alias-label-secondary); white-space: nowrap; font-size: 12.5px; }
 .npu-combo { position: relative; display: inline-flex; align-items: center; min-width: 0; }
-.npu-svc-input { width: 236px; min-height: 30px; padding: 4px 30px 4px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: inherit; font-variant-numeric: tabular-nums; }
-.npu-svc-input-key { width: 190px; }
+.npu-svc-input { width: 224px; min-height: 30px; padding: 4px 30px 4px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.npu-svc-input-key { width: 176px; }
 .npu-svc-input::placeholder { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
 .npu-svc-input:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; border-color: transparent; }
 .npu-combo-toggle { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
@@ -490,17 +577,17 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
 .npu-combo-toggle.open svg { transform: rotate(180deg); }
 .npu-combo-toggle svg { transition: transform .15s ease; }
 @media (prefers-reduced-motion: reduce) { .npu-combo-toggle svg { transition: none; } }
-/* Suggestion dropdown: anchored to the input, matching its width so it reads
-   as one control rather than a floating panel. */
-.npu-menu { position: absolute; z-index: 200; top: calc(100% + 3px); left: 0; right: 0; max-height: 240px; overflow: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px); background: var(--dsw-alias-bg-layer-1); box-shadow: 0 6px 18px oklch(0% 0 0 / 16%); }
+.npu-menu { position: absolute; z-index: 200; top: calc(100% + 3px); left: 0; min-width: 100%; max-width: min(360px, 85vw); max-height: 240px; overflow: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px); background: var(--dsw-alias-bg-layer-1); box-shadow: 0 6px 18px oklch(0% 0 0 / 16%); }
 .npu-menu-item { margin: 0; padding: 0; }
-.npu-menu-btn { display: block; width: 100%; padding: 6px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.npu-menu-group { padding: 5px 8px 3px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+.npu-menu-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; }
 .npu-menu-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.npu-menu-btn[aria-selected="true"] { color: var(--npu-blue-deep); font-weight: 600; }
+.npu-menu-btn[aria-selected="true"] { color: var(--npu-accent-text); font-weight: 600; }
+.npu-menu-sub { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11px; font-weight: 400; }
 .npu-menu-empty { padding: 7px 8px; color: var(--dsw-alias-label-secondary); font-size: 12.5px; }
-@media (max-width: 640px) { .npu-buffer-kv { grid-template-columns: 1fr; } }
-@media (max-width: 640px) { .npu-svc-field { flex: 1 1 100%; } .npu-combo { flex: 1 1 auto; } .npu-svc-input { width: 100%; } }
-@media (max-width: 640px) { .npu-head { align-items: center; gap: 8px 12px; padding-bottom: 12px; } .npu-title { white-space: normal; } .npu-cluster-hosts { grid-template-columns: minmax(0, 1fr); gap: 12px; } .npu-track { height: 64px; } }
+@media (max-width: 640px) { .npu-buffer-kv { grid-template-columns: 1fr; } .npu-buffer-sections { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .npu-svc-field { flex: 1 1 100%; } .npu-combo { flex: 1 1 auto; } .npu-svc-input, .npu-svc-input-key { width: 100%; } }
+@media (max-width: 640px) { .npu-head { align-items: center; gap: 8px 12px; padding-bottom: 10px; } .npu-title { white-space: normal; } .npu-cluster-hosts { grid-template-columns: minmax(0, 1fr); gap: 10px; } .npu-track { height: 56px; } }
 `
 
     function clampPercent(value) {
@@ -526,6 +613,13 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
     function formatUptime(minutes) {
       const m = Math.max(0, Math.floor(Number(minutes) || 0))
       return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
+    }
+
+    function formatClockTime(value) {
+      if (value === null || value === undefined || value === '') return ''
+      const date = new Date(value)
+      if (Number.isNaN(date.getTime())) return ''
+      return date.toLocaleTimeString()
     }
 
     // Seconds -> "3h 12m 5s" / "12m 5s" / "5s" for /server_info uptime.
@@ -589,9 +683,41 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
       return seen ? `${base}, active=${active}` : base
     }
 
-    function formatUptime(minutes) {
-      const m = Math.max(0, Math.floor(Number(minutes) || 0))
-      return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
+    // Shared JSON fetch helper that surfaces server-provided error strings.
+    async function fetchJson(url, options) {
+      const response = await fetch(url, options)
+      if (!response.ok) {
+        let detail = ''
+        try {
+          const body = await response.json()
+          detail = body && body.error ? String(body.error) : ''
+        } catch {
+          /* non-JSON error responses fall through to HTTP status */
+        }
+        throw new Error(detail || `HTTP ${response.status}`)
+      }
+      return response.json()
+    }
+
+    // Close a dropdown when clicking outside its wrapper or pressing Escape.
+    function useDismissable(open, wrapRef, setOpen) {
+      React.useEffect(() => {
+        if (!open) return undefined
+        const onDocDown = (event) => {
+          const root = wrapRef.current
+          if (root && event.target instanceof Node && root.contains(event.target)) return
+          setOpen(false)
+        }
+        const onKey = (event) => {
+          if (event.key === 'Escape') setOpen(false)
+        }
+        document.addEventListener('mousedown', onDocDown, true)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('mousedown', onDocDown, true)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [open])
     }
 
     // "IP" or "IP:port" (also tolerates "http://IP:port/") -> { ip, port }.
@@ -744,6 +870,8 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
 
     function RefreshIcon() {
       return h('svg', {
+        width: 14,
+        height: 14,
         viewBox: '0 0 16 16',
         'aria-hidden': 'true',
         focusable: 'false',
@@ -836,41 +964,129 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
     }
 
     /**
-     * One cluster's node cards. Nodes of a group usually share one route (for
-     * example one VPN per site), so an all-failed group is treated as a route
-     * state, not as broken nodes: it adds a route hint above the cards so every
-     * failed node still has its own retry action.
+     * One cluster's node cards. Uses the host's structured cluster status when
+     * available (falling back to host error codes) so route loss, proxy faults,
+     * and ordinary SSH/auth/timeout errors are never conflated.
      */
-    function ClusterGroup({ cluster, hosts, t, scanning, active, refreshing, onRefresh }) {
+    function deriveClusterStatus(hosts, clusterMeta) {
+      if (clusterMeta && typeof clusterMeta.status === 'string') return clusterMeta.status
       const total = hosts.length
       const ok = hosts.filter((host) => host.ok).length
-      const offline = ok === 0
-      const hint = cluster === 'a3' ? t('clusterHintA3') : cluster === 'a5' ? t('clusterHintA5') : ''
-      return h('section', { className: offline ? 'npu-cluster offline' : 'npu-cluster' },
+      if (ok === total) return 'online'
+      if (ok > 0) return 'partial'
+      const failed = hosts.filter((host) => !host.ok)
+      if (failed.length > 0 && failed.every((host) => host.code === 'E_ROUTE')) return 'vpn_offline'
+      if (failed.some((host) => host.code === 'E_PROXY')) return 'proxy_error'
+      return 'error'
+    }
+
+    function ClusterGroup({ cluster, clusterMeta, hosts, t, scanning, active, refreshing, onRefresh, onRefreshCluster }) {
+      const total = hosts.length
+      const ok = hosts.filter((host) => host.ok).length
+      const status = deriveClusterStatus(hosts, clusterMeta)
+      const vpnOffline = status === 'vpn_offline'
+      const proxyError = status === 'proxy_error'
+      const allError = status === 'error'
+      const memberIds = hosts.map((host) => String(host.id))
+      const activeCount = scanning && Array.isArray(active)
+        ? memberIds.filter((id) => active.includes(id)).length
+        : 0
+      const anyBusy = memberIds.some((id) => refreshing.includes(id))
+      const allStale = memberIds.length > 0 && activeCount === 0 && !anyBusy
+      const hint = vpnOffline
+        ? (cluster === 'a3' ? t('clusterHintA3') : cluster === 'a5' ? t('clusterHintA5') : (clusterMeta && clusterMeta.reason) || '')
+        : proxyError
+          ? ((clusterMeta && clusterMeta.reason) || t('errProxy'))
+          : ''
+      const stateClass = allStale
+        ? 'npu-cluster-state'
+        : status === 'online'
+          ? 'npu-cluster-state online'
+          : vpnOffline
+            ? 'npu-cluster-state warn'
+            : (proxyError || allError)
+              ? 'npu-cluster-state err'
+              : 'npu-cluster-state'
+      const baseStateLabel = vpnOffline
+        ? t('clusterOffline')
+        : proxyError
+          ? t('clusterProxyError')
+          : t('clusterOnline', { ok, total })
+      const stateLabel = allStale ? t('clusterPaused', { state: baseStateLabel }) : baseStateLabel
+      const clusterBusy = memberIds.length > 0 && memberIds.every((id) => refreshing.includes(id))
+      const cLabel = clusterLabel(t, cluster)
+      const clusterClass = ['npu-cluster', vpnOffline ? 'offline' : '', allStale ? 'stale' : ''].filter(Boolean).join(' ')
+      const compactOffline = vpnOffline && hosts.length > 0
+      return h('section', { className: clusterClass },
         h('div', { className: 'npu-cluster-head', title: clusterTitle(t, cluster) },
-          h('span', { className: 'npu-cluster-name' }, clusterLabel(t, cluster)),
-          offline
-            ? h('span', { className: 'npu-cluster-state warn' }, t('clusterOffline'))
-            : h('span', { className: ok === total ? 'npu-cluster-state online' : 'npu-cluster-state' }, t('clusterOnline', { ok, total })),
+          h('span', { className: 'npu-cluster-name' }, cLabel),
+          h('span', { className: stateClass }, stateLabel),
+          onRefreshCluster && memberIds.length > 0
+            ? h('button', {
+              type: 'button',
+              className: 'npu-btn npu-cluster-refresh',
+              onClick: () => onRefreshCluster(memberIds),
+              disabled: clusterBusy,
+              'aria-busy': clusterBusy ? 'true' : undefined,
+              title: t('refreshClusterTitle', { cluster: cLabel }),
+              'aria-label': t('refreshClusterTitle', { cluster: cLabel }),
+            }, h(RefreshIcon), t('refreshCluster'))
+            : null,
         ),
-        offline ? h('div', { className: 'npu-cluster-hint' }, hint) : null,
-        h('div', { className: 'npu-cluster-hosts' },
-          hosts.map((host) => h(HostCard, {
-            key: String(host.id),
-            host,
-            t,
-            scanning: scanning && Array.isArray(active) && active.includes(String(host.id)),
-            busy: refreshing.includes(String(host.id)),
-            onRefresh,
-          }))),
+        hint || compactOffline
+          ? h('div', { className: proxyError ? 'npu-cluster-hint err' : 'npu-cluster-hint', role: proxyError ? 'alert' : undefined },
+            hint ? h('div', null, hint) : null,
+            compactOffline
+              ? h('div', { className: 'npu-offline-hosts' },
+                hosts.map((host) => {
+                  const id = String(host.id)
+                  const hostLabel = host.label || id
+                  const busy = refreshing.includes(id)
+                  return h('button', {
+                    key: id,
+                    type: 'button',
+                    className: 'npu-offline-pill',
+                    onClick: () => onRefresh(id),
+                    disabled: busy,
+                    'aria-busy': busy ? 'true' : undefined,
+                    title: t('refreshNodeTitle', { host: hostLabel }),
+                  }, hostLabel)
+                }))
+              : null)
+          : null,
+        compactOffline
+          ? null
+          : h('div', { className: 'npu-cluster-hosts' },
+            hosts.map((host) => {
+              const id = String(host.id)
+              const cardScanning = scanning && Array.isArray(active) && active.includes(id)
+              const cardBusy = refreshing.includes(id)
+              return h(HostCard, {
+                key: id,
+                host,
+                t,
+                scanning: cardScanning,
+                busy: cardBusy,
+                stale: !cardScanning && !cardBusy,
+                onRefresh,
+              })
+            })),
       )
     }
 
-    function HostCard({ host, t, scanning, busy, onRefresh }) {
+    function HostCard({ host, t, scanning, busy, stale, onRefresh }) {
       const label = host.label || host.id
-      const cardClass = ['npu-host', scanning ? 'loading' : '', busy ? 'refreshing' : ''].filter(Boolean).join(' ')
+      const isStale = stale === undefined ? (!scanning && !busy) : Boolean(stale)
+      const updatedTime = formatClockTime(host.updatedAt)
+      const cardClass = ['npu-host', scanning ? 'loading' : '', busy ? 'refreshing' : '', isStale ? 'stale' : ''].filter(Boolean).join(' ')
       const refreshTitle = t('refreshNodeTitle', { host: label })
       const refreshLabel = busy ? `${t('refreshingNode')} ${label}` : refreshTitle
+      const pausedBadge = isStale
+        ? h('span', {
+          className: 'npu-stale-badge',
+          title: updatedTime ? t('lastUpdatedAt', { time: updatedTime }) : t('stoppedTimeout'),
+        }, t('paused'))
+        : null
       const refreshButton = h('button', {
         type: 'button',
         className: 'npu-btn npu-node-refresh',
@@ -881,15 +1097,20 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
         title: refreshLabel,
       }, h(RefreshIcon))
       if (!host.ok) {
+        const headline = hostErrorText(t, host)
+        const rawDetail = host && typeof host.error === 'string' ? host.error.trim() : ''
+        const showDetail = rawDetail !== '' && rawDetail !== headline
         return h('section', { className: cardClass, 'aria-label': label },
           h('div', { className: 'npu-host-head' },
             h('div', { className: 'npu-host-top' },
               h('span', { className: 'npu-dot err' }),
               h('span', { className: 'npu-name' }, label),
+              pausedBadge,
             ),
             refreshButton,
           ),
-          h('div', { className: 'npu-err npu-host-err', title: host.error || '' }, hostErrorText(t, host)),
+          h('div', { className: 'npu-err npu-host-err', title: rawDetail }, headline),
+          showDetail ? h('div', { className: 'npu-host-err-detail', title: rawDetail }, rawDetail) : null,
         )
       }
 
@@ -899,18 +1120,24 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
         ? (summary.hbmTotal > 0 ? (summary.hbmUsed * 100) / summary.hbmTotal : 0)
         : summary.hbmPct
       const workloads = Array.isArray(host.workloads) ? host.workloads : null
+      const hostMetaTitle = [
+        updatedTime ? t('updatedAt', { time: updatedTime }) : null,
+        Number.isFinite(summary.tempMax) ? `${summary.tempMax}°C max` : null,
+        Number.isFinite(summary.powerSum) ? `${Math.round(summary.powerSum)}W` : null,
+      ].filter(Boolean).join(' · ') || undefined
 
       return h('section', { className: cardClass, 'aria-label': label },
         h('div', { className: 'npu-host-head' },
-          h('div', { className: 'npu-host-top' },
+          h('div', { className: 'npu-host-top', title: hostMetaTitle },
             h('span', { className: 'npu-dot' }),
             h('span', { className: 'npu-name' }, label),
+            pausedBadge,
           ),
           h('div', { className: 'npu-host-actions' },
             h('div', { className: 'npu-metrics' },
               h('span', { style: metricStyle(summary.aicoreAvg) },
                 `${t('aicore')} ${formatPercent(summary.aicoreAvg)}`),
-              h('span', { style: metricStyle(hbmPct) },
+              h('span', { style: metricStyle(hbmPct), title: formatPair(summary.hbmUsed, summary.hbmTotal) },
                 `${t('hbm')} ${formatPercent(hbmPct)}`),
             ),
             refreshButton,
@@ -923,7 +1150,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
             : 0
           // Flat device numbering = Phy-ID: card N's two dies are 2N and 2N+1 (7/0 -> 14).
           const chipLabel = t('chip', { chip: String(chip.chip) })
-          const title = `${chipLabel} · ${t('aicore')} ${formatPercent(aicore)} · ${t('hbm')} ${formatPair(chip.hbmUsed, chip.hbmTotal)}`
+          const title = `${chipLabel} · ${t('aicore')} ${formatPercent(aicore)} · ${t('hbm')} ${formatPair(chip.hbmUsed, chip.hbmTotal)} (${formatPercent(hbmPercent)})`
 
           return h('span', {
             key: `${chip.npu === null || chip.npu === undefined ? 'c' : chip.npu}-${chip.chip}`,
@@ -933,9 +1160,23 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
             title,
           },
           h('span', { className: 'npu-track', 'aria-hidden': 'true' },
-            h('i', { style: { height: `${aicore}%`, background: loadColor(aicore) } }),
+            h('i', {
+              style: {
+                height: aicore > 0 ? `${aicore}%` : '0%',
+                minHeight: aicore > 0 ? '3px' : undefined,
+                background: loadColor(aicore),
+              },
+            }),
           ),
-          h('span', { className: hbmPercent > 20 ? 'npu-hbm on' : 'npu-hbm', 'aria-hidden': 'true' }),
+          h('span', { className: 'npu-hbm', 'aria-hidden': 'true' },
+            h('i', {
+              className: hbmPercent >= 90 ? 'high' : undefined,
+              style: {
+                width: hbmPercent > 0 ? `${hbmPercent}%` : '0%',
+                minWidth: hbmPercent > 0 ? '2px' : undefined,
+              },
+            }),
+          ),
           h('span', { className: 'npu-chip-id', 'aria-hidden': 'true' }, String(chip.chip)))
         })),
         workloads === null
@@ -955,7 +1196,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
                 className: 'npu-tag',
                 title: detail.join(' · '),
               },
-              h('div', null, caption),
+              h('div', { className: 'npu-tag-name' }, caption),
               Number.isFinite(w.pid) || Number.isFinite(w.minutes)
                 ? h('div', { className: 'npu-pid' },
                   Number.isFinite(w.pid) ? h('span', null, `PID ${w.pid}`) : null,
@@ -974,32 +1215,44 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
       const display = value === null || value === undefined || value === '' ? t('svcDash') : displayValue(value)
       const label = typeof term === 'string' ? t(term) : term
       return [
-        h('dt', { key: 't' }, label),
-        h('dd', { key: 'd', className: mono ? 'mono' : undefined }, display),
+        h('dt', { key: `${label}-t` }, label),
+        h('dd', { key: `${label}-d`, className: mono ? 'mono' : undefined }, display),
       ]
     }
 
     // A titled group of definition-list rows inside one buffer entry.
+    // Empty fields are omitted so unused sections don't clutter the buffer.
     function BufferSection({ title, fields, t }) {
       const rows = []
       for (const field of fields) {
         if (field.combine) {
+          if (field.hasValue === false) continue
           rows.push(h('dt', { key: `${field.key}-l`, className: 'sec', title: field.title }, field.label(t)))
           rows.push(h('dd', { key: `${field.key}-v`, className: 'sec' }, field.combine()))
           continue
         }
-        rows.push(BufferField({ term: field.term, value: field.value, t, mono: field.mono }))
+        if (field.value === null || field.value === undefined || field.value === '') continue
+        rows.push(...BufferField({ term: field.term, value: field.value, t, mono: field.mono }))
       }
+      if (rows.length === 0) return null
       return h('div', { className: 'npu-buffer-sec' },
         h('div', { className: 'npu-buffer-sec-title' }, title),
         h('dl', { className: 'npu-buffer-kv' }, rows))
     }
 
-    // Renders the parsed /server_info of one host:port into the output buffer.
+    // Renders the parsed /server_info, /metrics, or /flush_cache result into the output buffer.
     function BufferNode({ result, t }) {
       const label = `${result.ip || '?'}:${result.port == null ? '' : result.port}`
-      const when = result.queryAt ? new Date(result.queryAt).toLocaleTimeString() : null
-      // A /metrics entry keeps a curated gauge block plus the full exposition.
+      const when = formatClockTime(result.queryAt)
+      const makeHead = (method, meta) => h('div', { className: 'npu-buffer-host', title: label },
+        h('div', { className: 'npu-buffer-host-main' },
+          h('span', null, label),
+          h('span', { className: 'npu-method-badge' }, method)),
+        h('div', { className: 'npu-buffer-host-meta' },
+          ...(Array.isArray(meta) ? meta.filter(Boolean) : []),
+          when ? h('span', null, when) : null))
+
+      // A /metrics entry keeps a compact gauge grid plus the folded exposition.
       if (result.kind === 'metrics') {
         const ok = result.ok === true
         const data = result.data || {}
@@ -1009,11 +1262,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           (total, family) => total + (Array.isArray(family.samples) ? family.samples.length : 0),
           0,
         )
-        const head = h('div', { className: 'npu-buffer-host', title: label },
-          label,
-          h('small', null, 'GET /metrics'),
-          ok ? h('small', null, `${t('svcMetricsSamples', { count: sampleCount })}`) : null,
-          when ? h('small', null, when) : null)
+        const head = makeHead('GET /metrics', [ok ? h('span', null, `${t('svcMetricsSamples', { count: sampleCount })}`) : null])
         if (!ok) {
           return h('div', { className: 'npu-buffer-group' }, head,
             h('div', { className: 'npu-buffer-node-err', role: 'alert' }, result.error))
@@ -1033,7 +1282,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           { term: 'mTtft', value: formatMetricLatency(summary.ttft_seconds) },
           { term: 'mItl', value: formatMetricLatency(summary.itl_seconds) },
           { term: 'mE2e', value: formatMetricLatency(summary.e2e_seconds) },
-        ]
+        ].filter((field) => field.value !== null && field.value !== undefined && field.value !== '')
         // The full exposition stays available but folded, so the buffer stays short.
         const lines = []
         for (const family of families) {
@@ -1050,7 +1299,14 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
         const hidden = lines.length - shown.length
         return h('div', { className: 'npu-buffer-group' },
           head,
-          BufferSection({ title: t('svcMetricsRuntime'), fields: keyFields, t }),
+          keyFields.length > 0
+            ? h('div', { className: 'npu-buffer-sec' },
+              h('div', { className: 'npu-buffer-sec-title' }, t('svcMetricsRuntime')),
+              h('div', { className: 'npu-metrics-grid' },
+                keyFields.map((field) => h('div', { key: field.term, className: 'npu-metric-tile' },
+                  h('span', { className: 'npu-metric-k', title: t(field.term) }, t(field.term)),
+                  h('span', { className: 'npu-metric-v' }, displayValue(field.value))))))
+            : null,
           h('details', { className: 'npu-metrics-all' },
             h('summary', null, t('svcMetricsAll', { count: families.length })),
             h('div', { className: 'npu-metrics-raw' }, shown.join('\n')),
@@ -1061,10 +1317,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
       if (result.flush === true) {
         const ok = result.ok === true
         return h('div', { className: 'npu-buffer-group' },
-          h('div', { className: 'npu-buffer-host', title: label },
-            label,
-            h('small', null, 'POST /flush_cache'),
-            when ? h('small', null, when) : null),
+          makeHead('POST /flush_cache'),
           h('div', { className: ok ? 'npu-buffer-ok' : 'npu-buffer-node-err', role: ok ? undefined : 'alert' },
             ok ? (result.info && result.info.message ? result.info.message : t('svcFlushed')) : result.error),
         )
@@ -1072,9 +1325,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
       if (!result.ok) {
         const detail = result.error || t('svcErr')
         return h('div', { className: 'npu-buffer-group' },
-          h('div', { className: 'npu-buffer-host', title: label },
-            label,
-            when ? h('small', null, when) : null),
+          makeHead('GET /server_info'),
           h('div', { className: 'npu-buffer-node-err', role: 'alert' }, detail),
         )
       }
@@ -1101,14 +1352,8 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
             startup.tokenizer_e2e != null ? `tokenizer ${startup.tokenizer_e2e.toFixed(1)}s` : null,
           ].filter(Boolean).join(' · ') || null
         : null
-
-      return h('div', { className: 'npu-buffer-group' },
-        h('div', { className: 'npu-buffer-host', title: label },
-          label,
-          info.version != null
-            ? h('small', null, `${t('svcVersion')} ${displayValue(info.version)}`)
-            : null,
-          when ? h('small', null, when) : null),
+      const hasParallel = info.tp_size != null || info.pp_size != null || info.dp_size != null
+      const sections = [
         BufferSection({
           title: t('svcSecModel'),
           t,
@@ -1130,7 +1375,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           title: t('svcSecParallel'),
           t,
           fields: [
-            { key: 'parallel', label: (tt) => tt('svcParallel'), title: t('svcParallelTitle'), combine: () =>
+            { key: 'parallel', hasValue: hasParallel, label: (tt) => tt('svcParallel'), title: t('svcParallelTitle'), combine: () =>
               `${t('svcTp')}=${displayValue(info.tp_size)}  ${t('svcPp')}=${displayValue(info.pp_size)}  ${t('svcDp')}=${displayValue(info.dp_size)}` },
             { term: 'svcEp', value: info.ep_size },
             { term: 'svcAttnDp', value: info.attn_dp_size },
@@ -1200,43 +1445,32 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
             { term: 'svcWatchdog', value: info.watchdog_timeout },
           ],
         }),
+      ].filter(Boolean)
+
+      return h('div', { className: 'npu-buffer-group' },
+        makeHead('GET /server_info', [
+          info.version != null ? h('span', null, `${t('svcVersion')} ${displayValue(info.version)}`) : null,
+        ]),
+        sections.length > 0
+          ? h('div', { className: 'npu-buffer-sections' }, sections)
+          : h('div', { className: 'npu-buffer-empty' }, t('svcNoFields')),
       )
     }
 
     // The output buffer region pinned below the host cards. It hosts the
-    // query controls (host/port inputs + query button) and the append-only
-    // history of shaped results, newest first. `target` is the editable
-    // "IP:port" combo; `recents` feeds its dropdown (most recent first).
-    // `adminKey`/`keyRecents` drive the optional bearer token, used by both
-    // /server_info and /flush_cache.
+    // query controls (host/port inputs + query buttons) and the append-only
+    // history of shaped results, newest first.
     function ServiceConfigBuffer({
-      state, target, recents, adminKey, keyRecents, t, onTarget, onAdminKey, onQuery, onMetrics, onFlush, onClear,
+      state, hosts, target, recents, adminKey, keyRecents, t, onTarget, onAdminKey, onQuery, onMetrics, onFlush, onClear,
     }) {
       const busy = state.phase === 'loading'
       const flushing = state.flushing === true
       const metricsBusy = state.metricsLoading === true
       const [open, setOpen] = React.useState(false)
       const wrapRef = React.useRef(null)
-      // Close the dropdown on an outside click or Escape.
-      React.useEffect(() => {
-        if (!open) return undefined
-        const onDocDown = (event) => {
-          const root = wrapRef.current
-          if (root && event.target instanceof Node && root.contains(event.target)) return
-          setOpen(false)
-        }
-        const onKey = (event) => {
-          if (event.key === 'Escape') setOpen(false)
-        }
-        document.addEventListener('mousedown', onDocDown, true)
-        document.addEventListener('keydown', onKey)
-        return () => {
-          document.removeEventListener('mousedown', onDocDown, true)
-          document.removeEventListener('keydown', onKey)
-        }
-      }, [open])
+      useDismissable(open, wrapRef, setOpen)
 
-      // Mirror the Host's on-node command so the tooltip is what actually runs.
+      // Mirror the Host's on-node single-curl command so the tooltip is what runs.
       const parsedTarget = parseTarget(target)
       // An empty IP is resolved on the host to the first configured node.
       const targetHost = parsedTarget.ip || '<node>'
@@ -1244,62 +1478,87 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
       const describeQuery = () =>
         [
           `${t('svcTitleSsh')} <node>`,
-          `curl -s -m 8 "${queryUrl}"`,
-          `curl -s -o /dev/null -w "%{http_code}" -m 8 "${queryUrl}"`,
+          `curl -sS -m 8 -w "\\n__NPU_HTTP__%{http_code}" "${queryUrl}"`,
           `ps -o etimes= -p "$(pgrep -f 'sglang.launch_server|sglang serve' | head -1)"`,
         ].join('\n')
       const metricsUrl = `http://${targetHost}:${parsedTarget.port}/metrics`
       const describeMetrics = () =>
         [
           `${t('svcTitleSsh')} <node>`,
-          `curl -s -m 8 "${metricsUrl}"`,
-          `curl -s -o /dev/null -w "%{http_code}" -m 8 "${metricsUrl}"`,
+          `curl -sS -m 8 -w "\\n__NPU_HTTP__%{http_code}" "${metricsUrl}"`,
         ].join('\n')
 
-      const suggestions = []
+      const recentItems = []
+      const seenTargets = new Set()
       for (const value of recents) {
-        if (typeof value !== 'string' || value === '' || value === target) continue
-        suggestions.push(value)
+        if (typeof value !== 'string' || value === '' || value === target || seenTargets.has(value)) continue
+        seenTargets.add(value)
+        recentItems.push(value)
       }
+      const activeNodeItems = []
+      const hostList = Array.isArray(hosts) ? hosts : []
+      const onlineHosts = hostList
+        .filter((host) => host && host.ok && host.label)
+        .sort((a, b) => {
+          const aw = Array.isArray(a.workloads) && a.workloads.length > 0 ? 1 : 0
+          const bw = Array.isArray(b.workloads) && b.workloads.length > 0 ? 1 : 0
+          return bw - aw
+        })
+      for (const host of onlineHosts) {
+        const value = `${host.label}:${DEFAULT_SERVICE_PORT}`
+        if (value === target || seenTargets.has(value)) continue
+        seenTargets.add(value)
+        const firstModel = Array.isArray(host.workloads) && host.workloads.length > 0 ? host.workloads[0].model : ''
+        activeNodeItems.push({ value, sub: firstModel })
+      }
+
       const pick = (value) => {
         onTarget(value)
         setOpen(false)
       }
+      const hasAnySuggestion = recentItems.length > 0 || activeNodeItems.length > 0
       const dropList = open
         ? h('ul', { className: 'npu-menu', role: 'listbox', 'aria-label': t('svcRecentTitle') },
-          suggestions.length === 0
+          !hasAnySuggestion
             ? h('li', { className: 'npu-menu-empty' }, t('svcRecentEmpty'))
-            : suggestions.map((value) => h('li', { key: value, className: 'npu-menu-item' },
-              h('button', {
-                type: 'button',
-                className: 'npu-menu-btn',
-                role: 'option',
-                'aria-selected': value === target ? 'true' : 'false',
-                onClick: () => pick(value),
-                onMouseDown: (event) => event.preventDefault(),
-              }, value))))
+            : [
+                ...(recentItems.length > 0
+                  ? [
+                      h('li', { key: 'g-recent', className: 'npu-menu-group', role: 'presentation' }, t('svcRecentTitle')),
+                      ...recentItems.map((value) => h('li', { key: `r-${value}`, className: 'npu-menu-item' },
+                        h('button', {
+                          type: 'button',
+                          className: 'npu-menu-btn',
+                          role: 'option',
+                          'aria-selected': value === target ? 'true' : 'false',
+                          onClick: () => pick(value),
+                          onMouseDown: (event) => event.preventDefault(),
+                        }, h('span', null, value)))),
+                    ]
+                  : []),
+                ...(activeNodeItems.length > 0
+                  ? [
+                      h('li', { key: 'g-nodes', className: 'npu-menu-group', role: 'presentation' }, t('svcActiveNodes')),
+                      ...activeNodeItems.map((item) => h('li', { key: `n-${item.value}`, className: 'npu-menu-item' },
+                        h('button', {
+                          type: 'button',
+                          className: 'npu-menu-btn',
+                          role: 'option',
+                          'aria-selected': item.value === target ? 'true' : 'false',
+                          onClick: () => pick(item.value),
+                          onMouseDown: (event) => event.preventDefault(),
+                        },
+                        h('span', null, item.value),
+                        item.sub ? h('span', { className: 'npu-menu-sub', title: item.sub }, item.sub) : null))),
+                    ]
+                  : []),
+              ])
         : null
 
-      // Admin key: optional, masked, with its own dropdown of recent keys.
+      // Admin key: optional, with its own dropdown of recent keys.
       const [keyOpen, setKeyOpen] = React.useState(false)
       const keyWrapRef = React.useRef(null)
-      React.useEffect(() => {
-        if (!keyOpen) return undefined
-        const onDocDown = (event) => {
-          const root = keyWrapRef.current
-          if (root && event.target instanceof Node && root.contains(event.target)) return
-          setKeyOpen(false)
-        }
-        const onKey = (event) => {
-          if (event.key === 'Escape') setKeyOpen(false)
-        }
-        document.addEventListener('mousedown', onDocDown, true)
-        document.addEventListener('keydown', onKey)
-        return () => {
-          document.removeEventListener('mousedown', onDocDown, true)
-          document.removeEventListener('keydown', onKey)
-        }
-      }, [keyOpen])
+      useDismissable(keyOpen, keyWrapRef, setKeyOpen)
       const keySuggestions = keyRecents.filter(
         (value) => typeof value === 'string' && value !== '' && value !== adminKey,
       )
@@ -1351,7 +1610,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
                       setKeyOpen(false)
                     },
                     onMouseDown: (event) => event.preventDefault(),
-                  }, value))))
+                  }, h('span', null, value)))))
             : null))
 
       const targetField = h('span', { className: 'npu-svc-field', ref: wrapRef },
@@ -1393,30 +1652,31 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
       const controls = h('div', { className: 'npu-svc-form' },
         targetField,
         keyField,
-        h('button', {
-          type: 'button',
-          className: busy ? 'npu-svc loading' : 'npu-svc',
-          onClick: onQuery,
-          disabled: busy || metricsBusy,
-          'aria-busy': busy ? 'true' : undefined,
-          title: describeQuery(),
-        }, busy ? t('svcBusy') : '/server_info'),
-        h('button', {
-          type: 'button',
-          className: metricsBusy ? 'npu-svc loading' : 'npu-svc',
-          onClick: onMetrics,
-          disabled: metricsBusy || busy,
-          'aria-busy': metricsBusy ? 'true' : undefined,
-          title: describeMetrics(),
-        }, metricsBusy ? t('svcBusy') : '/metrics'),
-        h('button', {
-          type: 'button',
-          className: flushing ? 'npu-svc loading' : 'npu-svc',
-          onClick: onFlush,
-          disabled: flushing || busy || metricsBusy,
-          'aria-busy': flushing ? 'true' : undefined,
-          title: t('svcFlushTitle'),
-        }, flushing ? t('svcFlushing') : '/flush_cache'),
+        h('div', { className: 'npu-svc-actions' },
+          h('button', {
+            type: 'button',
+            className: busy ? 'npu-svc loading' : 'npu-svc',
+            onClick: onQuery,
+            disabled: busy || metricsBusy,
+            'aria-busy': busy ? 'true' : undefined,
+            title: describeQuery(),
+          }, busy ? t('svcBusy') : '/server_info'),
+          h('button', {
+            type: 'button',
+            className: metricsBusy ? 'npu-svc loading' : 'npu-svc',
+            onClick: onMetrics,
+            disabled: metricsBusy || busy,
+            'aria-busy': metricsBusy ? 'true' : undefined,
+            title: describeMetrics(),
+          }, metricsBusy ? t('svcBusy') : '/metrics'),
+          h('button', {
+            type: 'button',
+            className: flushing ? 'npu-svc warn loading' : 'npu-svc warn',
+            onClick: onFlush,
+            disabled: flushing || busy || metricsBusy,
+            'aria-busy': flushing ? 'true' : undefined,
+            title: t('svcFlushTitle'),
+          }, flushing ? t('svcFlushing') : '/flush_cache')),
       )
       const entries = Array.isArray(state.entries) ? state.entries : []
       const body = entries.length === 0
@@ -1424,19 +1684,20 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
         : entries.map((entry, index) => h(BufferNode, { key: entry.key || `${entry.ip}:${entry.port}:${index}`, result: entry, t }))
       return h('section', { className: 'npu-buffer', 'aria-label': t('svcBufferTitle') },
         h('div', { className: 'npu-buffer-head' },
-          h('span', { className: 'npu-buffer-title' }, t('svcBufferTitle')),
-          h('div', { className: 'npu-buffer-tools' }, controls,
+          h('div', { className: 'npu-buffer-head-left' },
+            h('span', { className: 'npu-buffer-title' }, t('svcBufferTitle')),
             h('span', { className: 'npu-buffer-hint', 'aria-live': 'polite' },
-              busy ? t('svcLoading') : metricsBusy ? t('svcMetricsLoading') : entries.length > 0 ? t('svcHistoryCount', { count: entries.length }) : ''),
-            entries.length > 0
-              ? h('button', {
-                type: 'button',
-                className: 'npu-btn',
-                onClick: onClear,
-                title: t('svcClear'),
-                'aria-label': t('svcClear'),
-              }, t('svcClear'))
-              : null)),
+              busy ? t('svcLoading') : metricsBusy ? t('svcMetricsLoading') : entries.length > 0 ? t('svcHistoryCount', { count: entries.length }) : '')),
+          entries.length > 0
+            ? h('button', {
+              type: 'button',
+              className: 'npu-btn',
+              onClick: onClear,
+              title: t('svcClear'),
+              'aria-label': t('svcClear'),
+            }, t('svcClear'))
+            : null),
+        h('div', { className: 'npu-svc-bar' }, controls),
         h('div', { className: 'npu-buffer-body' }, body),
       )
     }
@@ -1447,12 +1708,32 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
         const tag = host.cluster || 'other'
         let group = clusters.find((item) => item.cluster === tag)
         if (!group) {
-          group = { cluster: tag, hosts: [], ok: 0, failed: 0 }
+          group = { cluster: tag, hosts: [], ok: 0, failed: 0, status: 'online', reason: null }
           clusters.push(group)
         }
         group.hosts.push(host.id)
         if (host.ok) group.ok += 1
         else group.failed += 1
+      }
+      for (const group of clusters) {
+        const members = hosts.filter((host) => (host.cluster || 'other') === group.cluster)
+        const failed = members.filter((host) => !host.ok)
+        if (group.ok === members.length) {
+          group.status = 'online'
+          group.reason = null
+        } else if (group.ok > 0) {
+          group.status = 'partial'
+          group.reason = (failed.find((host) => host.error) || {}).error || null
+        } else {
+          if (failed.length > 0 && failed.every((host) => host.code === 'E_ROUTE')) {
+            group.status = 'vpn_offline'
+          } else if (failed.some((host) => host.code === 'E_PROXY')) {
+            group.status = 'proxy_error'
+          } else {
+            group.status = 'error'
+          }
+          group.reason = (failed.find((host) => host.error) || {}).error || null
+        }
       }
       return { ...(current || {}), ...data, hosts, clusters }
     }
@@ -1463,10 +1744,12 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
     function mergeHostSnapshot(current, data) {
       const hosts = current && Array.isArray(current.hosts) ? [...current.hosts] : []
       const incomingHosts = data && Array.isArray(data.hosts) ? data.hosts : []
+      const updatedAt = (data && data.now) || new Date().toISOString()
       for (const incoming of incomingHosts) {
+        const stamped = { ...incoming, updatedAt }
         const index = hosts.findIndex((host) => String(host.id) === String(incoming.id))
-        if (index === -1) hosts.push(incoming)
-        else hosts[index] = incoming
+        if (index === -1) hosts.push(stamped)
+        else hosts[index] = stamped
       }
       return snapshotWithClusters(current, data, hosts)
     }
@@ -1480,6 +1763,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
       const currentHosts = current && Array.isArray(current.hosts) ? current.hosts : []
       const incomingHosts = data && Array.isArray(data.hosts) ? data.hosts : []
       const configured = data && Array.isArray(data.allNodeIds) ? data.allNodeIds.map(String) : null
+      const updatedAt = (data && data.now) || new Date().toISOString()
       if (!configured) {
         const hosts = incomingHosts.map((incoming) => {
           const id = String(incoming.id)
@@ -1487,7 +1771,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           const hasNewerCard = (manualVersions.get(id) || 0) > version || (appliedVersions.get(id) || 0) > version
           if (currentHost && hasNewerCard) return currentHost
           appliedVersions.set(id, version)
-          return incoming
+          return { ...incoming, updatedAt }
         })
         for (const currentHost of currentHosts) {
           const id = String(currentHost.id)
@@ -1510,7 +1794,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
             hosts.push(currentHost)
           } else {
             appliedVersions.set(id, version)
-            hosts.push(incoming)
+            hosts.push({ ...incoming, updatedAt })
           }
         } else if (currentHost) {
           // Not part of this poll (its lease expired or it is new): keep the
@@ -1725,22 +2009,11 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
 
       async function requestSnapshot(controller, query) {
         const url = query ? `${ROUTE}?${query}` : ROUTE
-        const response = await fetch(url, {
+        return fetchJson(url, {
           signal: controller.signal,
           cache: 'no-store',
           headers: { accept: 'application/json' },
         })
-        if (!response.ok) {
-          let detail = ''
-          try {
-            const body = await response.json()
-            detail = body && body.error ? String(body.error) : ''
-          } catch {
-            /* a non-JSON error page is reported by its status */
-          }
-          throw new Error(detail || `HTTP ${response.status}`)
-        }
-        return response.json()
       }
 
       async function poll() {
@@ -1928,6 +2201,78 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
         }
       }
 
+      async function refreshCluster(ids) {
+        const wanted = Array.isArray(ids) ? ids.map(String).filter((id) => id !== '') : []
+        if (!alive || wanted.length === 0) return
+        const targets = wanted.filter((id) => !nodeControllers.has(id))
+        if (targets.length === 0) return
+        restored = false
+        const version = ++requestVersion
+        for (const id of targets) manualVersions.set(id, version)
+        renew(targets)
+        if (pollTimer === null && !abortController) schedule(POLL_MS)
+        const controller = new AbortController()
+        for (const id of targets) nodeControllers.set(id, controller)
+        const targetSet = new Set(targets)
+        update({ refreshing: [...state.refreshing.filter((id) => !targetSet.has(id)), ...targets] })
+        let timedOut = false
+        const timer = setTimeout(() => {
+          timedOut = true
+          controller.abort()
+        }, FETCH_TIMEOUT_MS)
+
+        try {
+          const data = await requestSnapshot(controller, `nodes=${targets.map(encodeURIComponent).join(',')}`)
+          if (!alive) return
+          const activeTargets = targets.filter((id) => nodeControllers.get(id) === controller)
+          if (activeTargets.length === 0) return
+          if (data && data.ok) {
+            const configured = Array.isArray(data.allNodeIds) ? data.allNodeIds.map(String) : null
+            reconcileConfigured(configured, data.hosts)
+            const acceptedHosts = (Array.isArray(data.hosts) ? data.hosts : []).filter((host) => {
+              const id = String(host.id)
+              return nodeControllers.get(id) === controller && acceptManualResult(id, version)
+            })
+            if (acceptedHosts.length > 0) {
+              update({ snapshot: mergeHostSnapshot(state.snapshot, { ...data, hosts: acceptedHosts }) })
+            }
+          } else {
+            const message = (data && data.error) || t('error')
+            for (const id of activeTargets) {
+              if (acceptManualResult(id, version)) setNodeFailure(id, message)
+            }
+          }
+        } catch (failure) {
+          if (!alive) return
+          const activeTargets = targets.filter((id) => nodeControllers.get(id) === controller)
+          if (activeTargets.length === 0) return
+          if (failure && failure.name === 'AbortError') {
+            if (timedOut) {
+              for (const id of activeTargets) {
+                if (acceptManualResult(id, version)) setNodeFailure(id, t('errTimeout'))
+              }
+            }
+            return
+          }
+          const message = String((failure && failure.message) || failure)
+          for (const id of activeTargets) {
+            if (acceptManualResult(id, version)) setNodeFailure(id, message)
+          }
+        } finally {
+          clearTimeout(timer)
+          const released = new Set()
+          for (const id of targets) {
+            if (nodeControllers.get(id) === controller) {
+              nodeControllers.delete(id)
+              released.add(id)
+            }
+          }
+          if (alive && released.size > 0) {
+            update({ refreshing: state.refreshing.filter((id) => !released.has(id)) })
+          }
+        }
+      }
+
       return {
         getState: () => state,
         subscribe(listener) {
@@ -1937,6 +2282,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
         start,
         refreshAll,
         refreshNode,
+        refreshCluster,
         stop,
         dispose() {
           if (!alive) return
@@ -1993,21 +2339,10 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           try {
             const params = new URLSearchParams({ ip, port })
             if (bearer !== '') params.set('admin_key', bearer)
-            const response = await fetch(`api/npu-monitor/server-info?${params.toString()}`, {
+            const data = await fetchJson(`api/npu-monitor/server-info?${params.toString()}`, {
               cache: 'no-store',
               headers: { accept: 'application/json' },
             })
-            if (!response.ok) {
-              let detail = ''
-              try {
-                const body = await response.json()
-                detail = body && body.error ? String(body.error) : ''
-              } catch {
-                /* fall through to status */
-              }
-              throw new Error(detail || `HTTP ${response.status}`)
-            }
-            const data = await response.json()
             if (!data || !data.ok) throw new Error((data && data.error) || t('svcErr'))
             entry = { ...data, key, queryAt }
           } catch (failure) {
@@ -2061,21 +2396,10 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           let entry
           try {
             const params = new URLSearchParams({ ip, port })
-            const response = await fetch(`${METRICS_ROUTE}?${params.toString()}`, {
+            const data = await fetchJson(`${METRICS_ROUTE}?${params.toString()}`, {
               cache: 'no-store',
               headers: { accept: 'application/json' },
             })
-            if (!response.ok) {
-              let detail = ''
-              try {
-                const body = await response.json()
-                detail = body && body.error ? String(body.error) : ''
-              } catch {
-                /* fall through to status */
-              }
-              throw new Error(detail || `HTTP ${response.status}`)
-            }
-            const data = await response.json()
             if (!data || !data.ok) throw new Error((data && data.error) || t('svcErr'))
             entry = {
               kind: 'metrics',
@@ -2126,24 +2450,13 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
           setCfg((prev) => ({ ...prev, flushing: true, error: '', at: flushAt }))
           let entry
           try {
-            const response = await fetch('api/npu-monitor/flush-cache', {
+            const data = await fetchJson('api/npu-monitor/flush-cache', {
               method: 'POST',
               cache: 'no-store',
               headers: { 'content-type': 'application/json', accept: 'application/json' },
               // The key travels in the body, never the URL.
               body: JSON.stringify({ targets: target, admin_key: bearer }),
             })
-            if (!response.ok) {
-              let detail = ''
-              try {
-                const body = await response.json()
-                detail = body && body.error ? String(body.error) : ''
-              } catch {
-                /* fall through to status */
-              }
-              throw new Error(detail || `HTTP ${response.status}`)
-            }
-            const data = await response.json()
             if (!data || !data.ok) throw new Error((data && data.error) || t('svcErr'))
             const results = Array.isArray(data.results) ? data.results : []
             const first = results[0] || {}
@@ -2186,12 +2499,23 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
 
         const running = phase === 'running'
         const hosts = snapshot && Array.isArray(snapshot.hosts) ? snapshot.hosts : []
+        const snapshotTime = formatClockTime(snapshot && snapshot.now)
+        const allBusy = hosts.length > 0 && hosts.every((host) => refreshing.includes(String(host.id)))
         const stoppedLabel = phase === 'manual'
           ? t('stoppedManual')
           : phase === 'timeout'
             ? t('stoppedTimeout')
             : ''
         const announcement = running ? t('started') : stoppedLabel
+        const headStatus = stoppedLabel
+          ? h('span', { className: 'npu-session-state', 'aria-hidden': 'true' },
+            h('span', { className: 'npu-head-dot paused' }),
+            snapshotTime ? `${stoppedLabel} · ${snapshotTime}` : stoppedLabel)
+          : running && snapshotTime
+            ? h('span', { className: 'npu-session-state', 'aria-hidden': 'true' },
+              h('span', { className: 'npu-head-dot' }),
+              t('updatedAt', { time: snapshotTime }))
+            : null
 
         // Mount counts as one entry; later entries come from the page becoming
         // visible again. Hidden pages are never entered in between, so an entry
@@ -2220,8 +2544,21 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
         return h('div', { className: 'npu-mon', ref: rootRef },
           h('style', null, CSS),
           h('header', { className: 'npu-head' },
-            h('h1', { className: 'npu-title' }, t('title')),
-            stoppedLabel ? h('span', { className: 'npu-session-state', 'aria-hidden': 'true' }, stoppedLabel) : null,
+            h('div', { className: 'npu-head-main' },
+              h('h1', { className: 'npu-title' }, t('title')),
+              headStatus),
+            hosts.length > 0
+              ? h('div', { className: 'npu-head-tools' },
+                h('button', {
+                  type: 'button',
+                  className: running ? 'npu-btn npu-refresh-all' : 'npu-btn primary npu-refresh-all',
+                  onClick: monitor.refreshAll,
+                  disabled: allBusy,
+                  'aria-busy': allBusy ? 'true' : undefined,
+                  title: t('refreshAllTitle'),
+                  'aria-label': t('refreshAllTitle'),
+                }, h(RefreshIcon), t('refreshAll')))
+              : null,
           ),
           snapshot && snapshot.nodesWarning
             ? h('div', { className: 'npu-warn', title: snapshot.nodesWarning }, t('nodesWarning'))
@@ -2248,22 +2585,28 @@ body[data-ds-dark-theme] .npu-mon { --npu-metric-lo: oklch(70% 0.05 250); --npu-
                   clusterOrder(hosts)
                     .map((cluster) => ({
                       cluster,
+                      clusterMeta: snapshot && Array.isArray(snapshot.clusters)
+                        ? snapshot.clusters.find((item) => item && item.cluster === cluster) || null
+                        : null,
                       list: hosts.filter((host) => (host.cluster || 'other') === cluster),
                     }))
                     .filter((group) => group.list.length > 0)
                     .map((group) => h(ClusterGroup, {
                       key: group.cluster,
                       cluster: group.cluster,
+                      clusterMeta: group.clusterMeta,
                       hosts: group.list,
                       scanning: running,
                       active: activeIds,
                       refreshing,
                       onRefresh: monitor.refreshNode,
+                      onRefreshCluster: monitor.refreshCluster,
                       t,
                     })))
                 : null,
               h(ServiceConfigBuffer, {
                 state: cfg,
+                hosts,
                 target: svcTarget,
                 recents,
                 adminKey,
