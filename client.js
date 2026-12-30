@@ -24,6 +24,7 @@ window.__ModuleLoader__.load({
     const DEFAULT_ADMIN_KEY = '123'
     // Keep the most recent queries; older ones drop off the end.
     const SERVICE_HISTORY_LIMIT = 20
+    const HISTORY_INITIAL_VISIBLE = 3
     // Remember the last few distinct IP:port targets for the suggestion list.
     const TARGET_RECENT_LIMIT = 8
     const TARGET_RECENT_KEY = 'npu-monitor:target-recents'
@@ -54,7 +55,6 @@ window.__ModuleLoader__.load({
 
     const EN = {
       title: 'NPU usage',
-      stop: 'Stop',
       refreshAll: 'Refresh all',
       refreshAllTitle: 'Refresh all nodes and restart every 10-minute timer',
       refreshingNode: 'Refreshing…',
@@ -62,12 +62,10 @@ window.__ModuleLoader__.load({
       retry: 'Retry',
       retryTitle: 'Retry collection',
       started: 'Monitoring',
-      loading: 'Collecting…',
       paused: 'Paused',
-      updatedAt: 'Updated {time}',
       lastUpdatedAt: 'Last updated {time}',
       stoppedManual: 'Stopped manually',
-      stoppedTimeout: 'Stopped automatically after 10 minutes without activity',
+      stoppedTimeout: 'Stopped after 10 minutes idle',
       copyPid: 'Copy PID',
       copied: 'Copied',
       uptime: 'up {time}',
@@ -91,9 +89,7 @@ window.__ModuleLoader__.load({
       clusterOnline: '{ok}/{total} online',
       clusterOffline: 'VPN not connected',
       clusterProxyError: 'Proxy error',
-      clusterError: '{ok}/{total} online',
-      clusterPaused: '{state} · Paused',
-      refreshCluster: 'Refresh',
+      refreshCluster: 'Refresh {cluster}',
       refreshClusterTitle: 'Refresh all {cluster} nodes and restart their 10-minute timers',
       clusterHintA3: 'Not reachable from the current route; switch to the A3 side and refresh.',
       clusterHintA5: 'Not reachable from the current route; switch to the A5 side and refresh.',
@@ -101,16 +97,16 @@ window.__ModuleLoader__.load({
       hbm: 'HBM',
       chip: 'chip {chip}',
       workloadUnknown: 'Model info unavailable',
-      // Service config query (/server_info) and its output buffer.
-      svcQuery: 'Service config',
       svcBusy: 'Querying…',
-      svcQueryTitle: 'Query GET /server_info of the card-0 SGLang server (read-only)',
       svcTitleSsh: 'Run over SSH on the node:',
       svcLoading: 'Querying /server_info…',
-      svcEmpty: 'No output yet.',
-      svcBufferTitle: 'Output buffer',
-      svcClear: 'Clear',
+      svcEmpty: 'Query a node for server config and runtime metrics, or flush its prefix cache.',
+      svcBufferTitle: 'SGLang service',
+      svcClear: 'Clear output',
       svcErr: 'Query failed',
+      svcActionInfo: 'Server info',
+      svcActionMetrics: 'Metrics',
+      svcActionFlush: 'Flush cache',
       svcVersion: 'version',
       svcUptime: 'uptime',
       svcModelPath: 'model_path',
@@ -128,23 +124,23 @@ window.__ModuleLoader__.load({
       svcInternal: 'internal_states',
       svcCard0: 'card 0',
       svcParallel: 'parallel',
-      svcParallelTitle: 'tp_size (tensor parallel) · pp_size (pipeline parallel) · dp_size (data parallel)',
-      svcRefreshed: 'Queried at {time}',
+      svcParallelTitle: 'tp_size (tensor parallel), pp_size (pipeline parallel), dp_size (data parallel)',
       svcDash: '—',
       svcTargetLabel: 'Server',
-      svcTargetPlaceholder: 'IP:port (empty = first node in nodes.json)',
+      svcTargetPlaceholder: 'IP:8000',
       svcRecentTitle: 'Recently used',
       svcActiveNodes: 'Active nodes',
       svcRecentEmpty: 'No history yet',
       svcNoFields: 'No populated fields.',
       svcRecentKeysTitle: 'Recent admin keys',
       svcAdminKeyLabel: 'Admin key',
-      svcAdminKeyPlaceholder: 'SGLANG_ADMIN_API_KEY (optional)',
+      svcAdminKeyPlaceholder: 'Optional',
       svcFlushTitle: 'POST /flush_cache on this target (needs the admin key)',
       svcFlushing: 'Flushing…',
       svcFlushFailed: 'Cache flush failed',
       svcFlushed: 'Cache flushed',
-      svcHistoryCount: '{count} result(s)',
+      svcShowMore: 'Show more ({count})',
+      svcShowLess: 'Show less',
       svcSecModel: 'Model & deployment',
       svcSecParallel: 'Parallelism',
       svcSecMem: 'Memory & batching',
@@ -182,13 +178,9 @@ window.__ModuleLoader__.load({
       svcStartup: 'startup_time',
       svcMetrics: 'enable_metrics',
       svcWatchdog: 'watchdog_timeout',
-      // /metrics (Prometheus) query.
-      svcMetricsTitle: 'Query GET /metrics of this server (Prometheus text, read-only)',
       svcMetricsLoading: 'Querying /metrics…',
       svcMetricsRuntime: 'Runtime metrics',
-      svcMetricsAll: 'All metrics · {count} names',
-      svcMetricsMore: '{count} more lines hidden',
-      svcMetricsSamples: '{count} samples',
+      svcMetricsAll: 'All metrics ({count})',
       mThroughput: 'gen throughput',
       mTokenUsage: 'token usage',
       mRunning: 'running reqs',
@@ -206,7 +198,6 @@ window.__ModuleLoader__.load({
 
     const ZH = {
       title: 'NPU 占用',
-      stop: '停止',
       refreshAll: '全部刷新',
       refreshAllTitle: '刷新全部节点并重置所有卡片的 10 分钟计时',
       refreshingNode: '刷新中…',
@@ -214,12 +205,10 @@ window.__ModuleLoader__.load({
       retry: '重试',
       retryTitle: '重新采集',
       started: '监控中',
-      loading: '正在采集…',
       paused: '已暂停',
-      updatedAt: '更新于 {time}',
       lastUpdatedAt: '最后更新 {time}',
       stoppedManual: '已手动停止',
-      stoppedTimeout: '10 分钟无操作，已自动停止',
+      stoppedTimeout: '10 分钟无操作已停止',
       copyPid: '复制 PID',
       copied: '已复制',
       uptime: '已运行 {time}',
@@ -243,9 +232,7 @@ window.__ModuleLoader__.load({
       clusterOnline: '{ok}/{total} 在线',
       clusterOffline: 'VPN 未连接',
       clusterProxyError: '本地代理异常',
-      clusterError: '{ok}/{total} 在线',
-      clusterPaused: '{state} · 已暂停',
-      refreshCluster: '刷新',
+      refreshCluster: '刷新 {cluster}',
       refreshClusterTitle: '刷新 {cluster} 全部节点并重置它们的 10 分钟计时',
       clusterHintA3: '当前路由此侧不可达：切到 A3 侧后点刷新。',
       clusterHintA5: '当前路由此侧不可达：切到 A5 侧后点刷新。',
@@ -253,16 +240,16 @@ window.__ModuleLoader__.load({
       hbm: 'HBM',
       chip: '芯片 {chip}',
       workloadUnknown: '模型信息不可用',
-      // 服务配置查询（/server_info）及其输出缓冲区
-      svcQuery: '服务配置',
       svcBusy: '查询中…',
-      svcQueryTitle: '查询 0 卡 sglang 服务的 GET /server_info（只读）',
       svcTitleSsh: '在节点上经 SSH 执行：',
       svcLoading: '正在查询 /server_info…',
-      svcEmpty: '暂无输出。',
-      svcBufferTitle: '输出缓冲区',
-      svcClear: '清空',
+      svcEmpty: '输入节点地址查询服务配置与运行时指标，或清理前缀缓存。',
+      svcBufferTitle: 'SGLang 服务',
+      svcClear: '清空输出',
       svcErr: '查询失败',
+      svcActionInfo: '查询配置',
+      svcActionMetrics: '查询指标',
+      svcActionFlush: '清空缓存',
       svcVersion: 'version',
       svcUptime: 'uptime',
       svcModelPath: 'model_path',
@@ -280,23 +267,23 @@ window.__ModuleLoader__.load({
       svcInternal: 'internal_states',
       svcCard0: '0 卡',
       svcParallel: '并行配置',
-      svcParallelTitle: 'tp_size（张量并行）· pp_size（流水线并行）· dp_size（数据并行）',
-      svcRefreshed: '查询于 {time}',
+      svcParallelTitle: 'tp_size（张量并行）、pp_size（流水线并行）、dp_size（数据并行）',
       svcDash: '—',
       svcTargetLabel: '服务器',
-      svcTargetPlaceholder: 'IP:端口（留空则用 nodes.json 第一个节点）',
+      svcTargetPlaceholder: 'IP:8000',
       svcRecentTitle: '最近使用',
       svcActiveNodes: '当前节点',
       svcRecentEmpty: '暂无历史记录',
       svcNoFields: '暂无有效字段。',
       svcRecentKeysTitle: '最近的管理密钥',
       svcAdminKeyLabel: '管理密钥',
-      svcAdminKeyPlaceholder: 'SGLANG_ADMIN_API_KEY（可选）',
+      svcAdminKeyPlaceholder: '可选',
       svcFlushTitle: '对该目标执行 POST /flush_cache（需要管理密钥）',
-      svcFlushing: '正在清缓存…',
+      svcFlushing: '清理中…',
       svcFlushFailed: '清缓存失败',
       svcFlushed: '缓存已清空',
-      svcHistoryCount: '{count} 条结果',
+      svcShowMore: '显示更多 ({count})',
+      svcShowLess: '收起',
       svcSecModel: '模型与部署',
       svcSecParallel: '并行配置',
       svcSecMem: '内存与批处理',
@@ -334,13 +321,9 @@ window.__ModuleLoader__.load({
       svcStartup: 'startup_time',
       svcMetrics: 'enable_metrics',
       svcWatchdog: 'watchdog_timeout',
-      // /metrics（Prometheus）查询
-      svcMetricsTitle: '查询该服务的 GET /metrics（Prometheus 文本，只读）',
       svcMetricsLoading: '正在查询 /metrics…',
       svcMetricsRuntime: '运行时指标',
-      svcMetricsAll: '全部指标 · {count} 项',
-      svcMetricsMore: '另有 {count} 行未显示',
-      svcMetricsSamples: '{count} 个样本',
+      svcMetricsAll: '全部指标 ({count})',
       mThroughput: '生成吞吐',
       mTokenUsage: 'token 占用',
       mRunning: '运行中请求',
@@ -357,237 +340,185 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.npu-mon { box-sizing: border-box; display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; padding: clamp(14px, 2vw, 24px) clamp(16px, 3vw, 40px) 0; color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size-secondary, 13px); line-height: 1.45; --npu-blue: oklch(66% 0.08 250); --npu-blue-deep: oklch(48% 0.1 250); --npu-blue-hover: oklch(54% 0.1 250); --npu-accent-text: oklch(45% 0.12 250); --npu-on-blue: oklch(96% 0.01 250); --npu-green: oklch(65% 0.09 150); --npu-green-text: oklch(44% 0.11 150); --npu-hbm: oklch(60% 0.1 170); --npu-amber: oklch(66% 0.14 70); --npu-amber-text: oklch(48% 0.12 65); --npu-red: oklch(60% 0.12 25); --npu-metric-lo: oklch(45% 0.06 250); --npu-metric-hi: oklch(40% 0.12 250); --npu-head-h: 32px; }
-body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu-green-text: oklch(72% 0.11 150); --npu-hbm: oklch(68% 0.09 170); --npu-amber: oklch(74% 0.13 75); --npu-amber-text: oklch(78% 0.11 75); --npu-metric-lo: oklch(70% 0.05 250); --npu-metric-hi: oklch(80% 0.1 250); }
+.npu-mon { box-sizing: border-box; display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; padding: clamp(14px, 2vw, 24px) clamp(16px, 3vw, 40px) 0; color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size-secondary, 13px); line-height: 1.45; --npu-blue: oklch(62% 0.09 250); --npu-blue-deep: oklch(48% 0.1 250); --npu-blue-hover: oklch(54% 0.1 250); --npu-accent-text: oklch(45% 0.12 250); --npu-on-blue: oklch(97% 0.01 250); --npu-green: oklch(62% 0.09 150); --npu-green-text: oklch(44% 0.11 150); --npu-hbm: oklch(58% 0.09 170); --npu-amber: oklch(66% 0.14 70); --npu-amber-text: oklch(48% 0.12 65); --npu-red: oklch(58% 0.13 25); --npu-mono: var(--dsw-font-family-mono, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace); --npu-head-h: 32px; }
+body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu-green-text: oklch(72% 0.11 150); --npu-hbm: oklch(68% 0.09 170); --npu-amber: oklch(74% 0.13 75); --npu-amber-text: oklch(78% 0.11 75); }
 .npu-mon *, .npu-mon *::before { box-sizing: border-box; }
-/* The page header stays quiet; per-node refresh actions stay on their cards. */
-.npu-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; width: 100%; max-width: 1440px; min-height: var(--npu-head-h); margin: 0 auto; padding-bottom: 12px; }
+.npu-mono { font-family: var(--npu-mono); }
+.npu-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; width: 100%; max-width: 1440px; min-height: var(--npu-head-h); margin: 0 auto; padding-bottom: 14px; }
 .npu-head-main { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-.npu-title { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--dsw-alias-label-primary); font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) + 2px); font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.npu-title { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--dsw-alias-label-primary); font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) + 3px); font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .npu-head-tools { flex: none; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
-.npu-head-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--npu-green); }
-.npu-head-dot.paused { background: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
-.npu-session-state { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
-.npu-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 30px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-button-elevated-fill); color: var(--dsw-alias-label-primary); border-radius: var(--dsw-radius-md, 8px); padding: 4px 11px; font: inherit; font-size: inherit; line-height: 1.3; cursor: pointer; }
+.npu-session-state { flex: none; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.npu-session-time { flex: none; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 12px; font-variant-numeric: tabular-nums; }
+.npu-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-button-elevated-fill); color: var(--dsw-alias-label-primary); border-radius: var(--dsw-radius-md, 6px); padding: 0 12px; font: inherit; font-size: 12.5px; line-height: 1; cursor: pointer; white-space: nowrap; }
 .npu-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .npu-btn.primary { background: var(--npu-blue-deep); border-color: transparent; color: var(--npu-on-blue); }
 .npu-btn.primary:hover { background: var(--npu-blue-hover); }
 .npu-btn:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
-.npu-refresh-all { min-height: 28px; padding: 4px 10px; font-size: 12px; }
 .npu-refresh-all:disabled { cursor: progress; opacity: .65; }
-.npu-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--npu-green); }
+.npu-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--npu-green); }
 .npu-dot.err { background: var(--npu-red); }
-.npu-body { flex: 1 1 auto; min-height: 0; width: 100%; overflow: auto; scrollbar-gutter: stable; }
-.npu-body-inner { width: 100%; max-width: 1440px; min-height: 100%; margin: 0 auto; padding-bottom: 24px; }
-.npu-warn { margin: 0 auto 10px; max-width: 1440px; color: var(--npu-amber-text); }
+.npu-body { flex: 1 1 auto; min-height: 0; width: 100%; overflow: auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l2) transparent; }
+.npu-body::-webkit-scrollbar, .npu-menu::-webkit-scrollbar, .npu-metrics-raw::-webkit-scrollbar { width: 6px; height: 6px; }
+.npu-body::-webkit-scrollbar-track, .npu-menu::-webkit-scrollbar-track, .npu-metrics-raw::-webkit-scrollbar-track { background: transparent; }
+.npu-body::-webkit-scrollbar-thumb, .npu-menu::-webkit-scrollbar-thumb, .npu-metrics-raw::-webkit-scrollbar-thumb { background: var(--dsw-alias-border-l2); border-radius: 3px; }
+.npu-body-inner { width: 100%; max-width: 1440px; min-height: 100%; margin: 0 auto; padding-bottom: 28px; }
+.npu-warn { margin: 0 auto 12px; max-width: 1440px; color: var(--npu-amber-text); font-size: 12.5px; }
 .npu-err { color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
 .npu-global-err { width: 100%; max-width: 1440px; margin: -4px auto 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .npu-error-retry { flex: none; }
-.npu-loading { padding: 18px 2px; color: var(--dsw-alias-label-secondary); }
-.npu-hosts { display: flex; flex-direction: column; gap: 16px; }
+.npu-skeleton-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 12px; }
+.npu-skeleton-card { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg, 10px); background: var(--dsw-alias-card-fill); }
+.npu-skeleton-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.npu-skeleton-bar { height: 14px; border-radius: 3px; background: color-mix(in oklch, var(--dsw-alias-border-l2) 50%, var(--dsw-alias-card-fill)); }
+.npu-skeleton-chart { height: clamp(52px, 7.5vh, 72px); border-radius: 0; background: color-mix(in oklch, var(--dsw-alias-border-l2) 32%, var(--dsw-alias-card-fill)); }
+.npu-hosts { display: flex; flex-direction: column; gap: 24px; }
 .npu-cluster { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .npu-cluster-head { display: flex; align-items: center; gap: 10px; min-width: 0; padding-bottom: 6px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
-.npu-cluster-name { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
+.npu-cluster-name { font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .npu-cluster-state { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
 .npu-cluster-state.online { color: var(--npu-green-text); }
 .npu-cluster-state.warn { color: var(--npu-amber-text); }
 .npu-cluster-state.err { color: var(--dsw-alias-state-error-primary); }
-.npu-cluster-refresh { margin-left: auto; min-height: 24px; padding: 2px 8px; font-size: 12px; border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
+.npu-cluster-refresh { margin-left: auto; height: 28px; padding: 0 10px; font-size: 12px; border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
 .npu-cluster-refresh:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .npu-cluster-refresh:disabled { cursor: progress; opacity: .6; }
 .npu-cluster-refresh svg, .npu-refresh-all svg { display: block; width: 14px; height: 14px; flex: none; }
-.npu-cluster-hosts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); align-items: stretch; gap: 12px; }
-.npu-cluster-hint { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); background: color-mix(in oklch, var(--dsw-alias-bg-layer-1) 50%, var(--dsw-alias-card-fill)); color: var(--dsw-alias-label-secondary); }
-.npu-cluster-hint.err { border-color: color-mix(in oklch, var(--dsw-alias-state-error-primary) 45%, var(--dsw-alias-border-l2)); color: var(--dsw-alias-state-error-primary); }
+.npu-cluster-hosts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); align-items: stretch; gap: 12px; }
+.npu-cluster-hint { display: flex; flex-direction: column; gap: 8px; padding: 2px 0; color: var(--dsw-alias-label-secondary); font-size: 12.5px; }
+.npu-cluster-hint.err { color: var(--dsw-alias-state-error-primary); }
 .npu-offline-hosts { display: flex; flex-wrap: wrap; gap: 6px; }
-.npu-offline-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: var(--dsw-alias-card-fill); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11.5px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.npu-offline-pill { display: inline-flex; align-items: center; height: 26px; padding: 0 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: var(--dsw-alias-card-fill); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
 .npu-offline-pill:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .npu-offline-pill:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
 .npu-offline-pill:disabled { cursor: progress; opacity: .6; }
-.npu-cluster.offline .npu-cluster-name { opacity: .7; }
-.npu-host { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); background: var(--dsw-alias-card-fill); padding: clamp(12px, 1.5vw, 16px); transition: background .2s ease, border-color .2s ease; }
-.npu-host.loading::after {
-  content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px;
-  background: conic-gradient(from var(--npu-angle, 0deg),
-    transparent 0deg,
-    transparent 275deg,
-    color-mix(in oklch, var(--npu-blue) 35%, transparent) 315deg,
-    var(--npu-blue) 350deg,
-    var(--npu-blue-deep) 360deg);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  pointer-events: none;
-  animation: npu-trace var(--npu-refresh-duration, 2400ms) linear infinite;
-}
-.npu-host.refreshing::after { animation-duration: 1150ms; }
-/* Timed-out / paused cards: visually recessed and desaturated while keeping
-   all last-known bars, metrics, workloads, and errors readable. Refresh stays crisp. */
-.npu-host.stale { background: color-mix(in oklch, var(--dsw-alias-bg-layer-1) 72%, var(--dsw-alias-card-fill)); border-color: var(--dsw-alias-border-l1); }
+.npu-cluster.offline .npu-cluster-name { color: var(--dsw-alias-label-secondary); }
+.npu-host { min-width: 0; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 10px); background: var(--dsw-alias-card-fill); padding: 12px 14px; transition: background .18s ease, border-color .18s ease; }
+.npu-host.refreshing { border-color: var(--npu-blue); }
+/* Timed-out / paused cards: visually grayed out while keeping all last-known
+   bars, metrics, workloads, and errors readable. No font-weight shifts. */
+.npu-host.stale { background: color-mix(in oklch, var(--dsw-alias-bg-layer-1) 75%, var(--dsw-alias-card-fill)); border-color: var(--dsw-alias-border-l1); }
 .npu-host.stale .npu-dot { background: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
 .npu-host.stale .npu-name { color: var(--dsw-alias-label-secondary); }
-.npu-host.stale .npu-metrics > span { color: var(--dsw-alias-label-secondary) !important; font-weight: 500 !important; }
-.npu-host.stale .npu-bars { filter: grayscale(1); opacity: .74; }
+.npu-host.stale .npu-metric-v { color: var(--dsw-alias-label-secondary); }
+.npu-host.stale .npu-bars { filter: grayscale(1); opacity: .72; }
 .npu-host.stale .npu-tags { filter: grayscale(1); opacity: .82; }
-.npu-host.stale .npu-tag { border-left-color: var(--dsw-alias-border-l2); background: color-mix(in oklch, var(--dsw-alias-bg-layer-1) 65%, transparent); }
-.npu-host.stale .npu-tag-name { color: var(--dsw-alias-label-secondary); }
+.npu-host.stale .npu-tag-model { color: var(--dsw-alias-label-secondary); }
 .npu-host.stale .npu-host-err { color: var(--dsw-alias-label-secondary); }
 .npu-host.stale .npu-node-refresh { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-button-elevated-fill); color: var(--dsw-alias-label-primary); }
 .npu-host.stale .npu-node-refresh:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.npu-stale-badge { flex: none; padding: 1px 6px; border-radius: 999px; background: color-mix(in oklch, var(--dsw-alias-border-l2) 55%, transparent); color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 500; line-height: 1.4; white-space: nowrap; }
+.npu-stale-label { flex: none; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 12px; font-weight: 400; white-space: nowrap; }
 .npu-cluster.stale .npu-cluster-state { color: var(--dsw-alias-label-secondary); }
-.npu-cluster.stale .npu-cluster-refresh { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-button-elevated-fill); color: var(--dsw-alias-label-primary); }
-.npu-cluster.stale .npu-cluster-refresh:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.npu-cluster.stale .npu-cluster-refresh { color: var(--dsw-alias-label-primary); }
 .npu-cluster.stale .npu-cluster-hint { opacity: .8; filter: grayscale(0.8); }
-.npu-host-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+.npu-host-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
 .npu-host-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.npu-name { min-width: 0; font-size: calc(var(--dsh-content-font-size, 15px) + 1px); font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.npu-name { min-width: 0; font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .npu-host-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
-.npu-metrics { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
-.npu-node-refresh { width: 28px; min-height: 28px; padding: 0; border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
+.npu-metrics { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; font-variant-numeric: tabular-nums; }
+.npu-metric { display: inline-flex; align-items: baseline; gap: 4px; }
+.npu-metric-k { color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 400; }
+.npu-metric-v { color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 600; }
+.npu-node-refresh { width: 28px; height: 28px; padding: 0; border-color: transparent; background: transparent; color: var(--dsw-alias-label-secondary); }
 .npu-node-refresh:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
-.npu-node-refresh svg { display: block; width: 15px; height: 15px; }
+.npu-node-refresh svg { display: block; width: 14px; height: 14px; }
 .npu-node-refresh:disabled { cursor: progress; opacity: .65; }
 @keyframes npu-spin { to { transform: rotate(360deg); } }
 .npu-node-refresh[aria-busy="true"] svg, .npu-cluster-refresh[aria-busy="true"] svg, .npu-refresh-all[aria-busy="true"] svg { animation: npu-spin .9s linear infinite; }
-.npu-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(16px, 1fr)); align-items: end; gap: clamp(4px, .65vw, 7px); min-width: 0; padding-top: 2px; }
-.npu-chip { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.npu-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(14px, 1fr)); align-items: end; gap: 4px; min-width: 0; }
+.npu-chip { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .npu-chip-id { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.2; text-align: center; font-variant-numeric: tabular-nums; }
 .npu-chip:hover .npu-chip-id { color: var(--dsw-alias-label-primary); }
 .npu-chip:hover .npu-track { background: color-mix(in oklch, var(--dsw-alias-border-l2) 55%, var(--dsw-alias-card-fill)); }
-.npu-track { position: relative; height: clamp(56px, 8vh, 84px); background: color-mix(in oklch, var(--dsw-alias-border-l2) 38%, var(--dsw-alias-card-fill)); border-radius: 5px 5px 3px 3px; overflow: hidden; }
-.npu-track > i { position: absolute; left: 0; right: 0; bottom: 0; display: block; border-radius: 5px 5px 3px 3px; transition: height .45s cubic-bezier(.2, .8, .2, 1); }
-.npu-hbm { position: relative; height: 5px; border-radius: 3px; background: color-mix(in oklch, var(--dsw-alias-border-l2) 45%, var(--dsw-alias-card-fill)); overflow: hidden; }
-.npu-hbm > i { position: absolute; left: 0; top: 0; bottom: 0; display: block; border-radius: 3px; background: var(--npu-hbm); transition: width .45s cubic-bezier(.2, .8, .2, 1); }
+.npu-track { position: relative; height: clamp(52px, 7.5vh, 72px); background: color-mix(in oklch, var(--dsw-alias-border-l2) 38%, var(--dsw-alias-card-fill)); border-radius: 0; overflow: hidden; }
+.npu-track > i { position: absolute; left: 0; right: 0; bottom: 0; display: block; border-radius: 0; transition: height .4s cubic-bezier(.2, .8, .2, 1); }
+.npu-hbm { position: relative; height: 4px; border-radius: 0; background: color-mix(in oklch, var(--dsw-alias-border-l2) 45%, var(--dsw-alias-card-fill)); overflow: hidden; }
+.npu-hbm > i { position: absolute; left: 0; top: 0; bottom: 0; display: block; border-radius: 0; background: var(--npu-hbm); transition: width .4s cubic-bezier(.2, .8, .2, 1); }
 .npu-hbm > i.high { background: var(--npu-amber); }
 @media (prefers-reduced-motion: reduce) { .npu-track > i, .npu-hbm > i, .npu-host { transition: none; } .npu-node-refresh[aria-busy="true"] svg, .npu-cluster-refresh[aria-busy="true"] svg, .npu-refresh-all[aria-busy="true"] svg { animation: none; } }
-.npu-tags { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; min-width: 0; }
-.npu-tag { flex: 1 1 210px; min-width: 0; max-width: 100%; padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l2); border-left: 2px solid color-mix(in oklch, var(--npu-blue) 65%, var(--dsw-alias-border-l2)); border-radius: 7px; background: color-mix(in oklch, var(--npu-blue) 6%, var(--dsw-alias-card-fill)); color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-.npu-tag-name { color: var(--dsw-alias-label-primary); font-weight: 500; line-height: 1.35; }
-.npu-tag.warn { color: var(--npu-amber-text); border-left-color: color-mix(in oklch, var(--npu-amber) 70%, var(--dsw-alias-border-l2)); }
-.npu-pid { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 4px; font-size: 11.5px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-variant-numeric: tabular-nums; }
+.npu-tags { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.npu-tag { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.npu-tag-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.npu-tag-model { color: var(--dsw-alias-label-primary); font-size: 12.5px; font-weight: 500; line-height: 1.35; }
+.npu-tag-container { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.35; }
+.npu-tag.warn { color: var(--npu-amber-text); font-size: 12px; }
+.npu-pid { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 11.5px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-variant-numeric: tabular-nums; }
 .npu-copy { display: inline-flex; align-items: center; padding: 2px 4px; border: 0; border-radius: 4px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .npu-copy:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .npu-copy:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
 .npu-copy.done { color: var(--npu-green-text); }
-.npu-host-err { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.npu-host-err-detail { margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.npu-host-err { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 12.5px; }
+.npu-host-err-detail { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .npu-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-/* Service-config query buttons */
-.npu-svc { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; min-height: 30px; border: 1px solid color-mix(in oklch, var(--npu-blue) 45%, var(--dsw-alias-border-l2)); background: color-mix(in oklch, var(--npu-blue) 8%, var(--dsw-alias-button-elevated-fill)); color: var(--dsw-alias-label-primary); border-radius: var(--dsw-radius-md, 8px); padding: 4px 12px; font: inherit; font-size: 12.5px; line-height: 1.3; cursor: pointer; font-variant-numeric: tabular-nums; }
-.npu-svc:hover { background: color-mix(in oklch, var(--npu-blue) 16%, var(--dsw-alias-interactive-bg-hover)); }
-.npu-svc.warn { border-color: color-mix(in oklch, var(--npu-amber) 50%, var(--dsw-alias-border-l2)); background: color-mix(in oklch, var(--npu-amber) 10%, var(--dsw-alias-button-elevated-fill)); color: var(--npu-amber-text); }
-.npu-svc.warn:hover { background: color-mix(in oklch, var(--npu-amber) 18%, var(--dsw-alias-interactive-bg-hover)); }
-.npu-svc:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
-.npu-svc:disabled { cursor: progress; color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l1); background: var(--dsw-alias-button-elevated-fill); }
-.npu-svc.loading::after {
-  content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px;
-  background: conic-gradient(from var(--npu-angle, 0deg),
-    transparent 0deg,
-    transparent 250deg,
-    color-mix(in oklch, var(--npu-blue) 55%, transparent) 300deg,
-    var(--npu-blue) 345deg,
-    var(--npu-blue) 360deg);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  pointer-events: none;
-  animation: npu-trace 1.15s linear infinite;
-}
-.npu-svc.warn.loading::after {
-  background: conic-gradient(from var(--npu-angle, 0deg),
-    transparent 0deg,
-    transparent 250deg,
-    color-mix(in oklch, var(--npu-amber) 55%, transparent) 300deg,
-    var(--npu-amber) 345deg,
-    var(--npu-amber) 360deg);
-}
-@property --npu-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
-@keyframes npu-trace { to { --npu-angle: 360deg; } }
-@supports not (background: conic-gradient(from var(--npu-angle, 0deg), red, blue)) {
-  .npu-svc.loading::after { animation: npu-trace-fallback 1.15s linear infinite; }
-  .npu-host.loading::after { animation: none; opacity: .65; }
-  @keyframes npu-trace-fallback { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-}
-@media (prefers-reduced-motion: reduce) {
-  .npu-svc.loading::after {
-    animation: none;
-    background: color-mix(in oklch, var(--npu-blue) 45%, transparent);
-    opacity: .85;
-  }
-  .npu-svc.warn.loading::after {
-    background: color-mix(in oklch, var(--npu-amber) 45%, transparent);
-  }
-  .npu-host.loading::after {
-    animation: none;
-    background: color-mix(in oklch, var(--npu-blue) 45%, transparent);
-    opacity: .7;
-  }
-}
-/* Output buffer below the host cards */
-.npu-buffer { width: 100%; max-width: 1440px; margin: 16px auto 0; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); background: color-mix(in oklch, var(--dsw-alias-bg-layer-1) 96%, var(--npu-blue)); }
-.npu-buffer-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding: 9px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-card-fill); border-radius: var(--dsw-radius-lg, 12px) var(--dsw-radius-lg, 12px) 0 0; }
-.npu-buffer-head-left { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
-.npu-buffer-title { display: inline-flex; align-items: center; gap: 7px; margin: 0; color: var(--dsw-alias-label-primary); font-size: inherit; font-weight: 600; }
-.npu-buffer-hint { color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
-.npu-svc-bar { position: relative; z-index: 2; padding: 9px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); background: color-mix(in oklch, var(--dsw-alias-card-fill) 65%, var(--dsw-alias-bg-layer-1)); }
-.npu-buffer-body { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; border-radius: 0 0 var(--dsw-radius-lg, 12px) var(--dsw-radius-lg, 12px); }
-.npu-buffer-empty { padding: 4px 0; color: var(--dsw-alias-label-secondary); font-size: 12.5px; }
-.npu-buffer-group { min-width: 0; display: flex; flex-direction: column; gap: 8px; padding-bottom: 4px; }
-.npu-buffer-group + .npu-buffer-group { padding-top: 14px; border-top: 1px dashed var(--dsw-alias-border-l2); }
-.npu-buffer-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 10px 12px; align-items: start; }
-.npu-buffer-sec { min-width: 0; }
-.npu-buffer-sec-title { padding: 2px 2px 4px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
-.npu-buffer-host { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; padding: 2px 2px; color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
-.npu-buffer-host-main { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
-.npu-buffer-host-meta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; color: var(--dsw-alias-label-secondary); font-weight: 400; font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.npu-method-badge { display: inline-flex; align-items: center; padding: 1px 6px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 5px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font-family: var(--dsw-font-family-mono, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace); font-size: 11px; font-weight: 500; }
-.npu-buffer-node-err { padding: 5px 8px 7px; color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
-.npu-buffer-ok { padding: 5px 8px 7px; color: var(--npu-green-text); overflow-wrap: anywhere; }
-.npu-buffer-kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 0; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); font-size: 12.5px; line-height: 1.55; }
-.npu-buffer-kv > dt { color: var(--dsw-alias-label-secondary); white-space: nowrap; }
-.npu-buffer-kv > dd { margin: 0; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.npu-buffer-kv > dd.mono { font-family: var(--dsw-font-family-mono, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace); font-size: 12px; }
-.npu-buffer-kv > dd.sec { color: var(--npu-accent-text); font-weight: 600; }
-.npu-metrics-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-.npu-metric-tile { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
-.npu-metric-k { color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.npu-metric-v { color: var(--dsw-alias-label-primary); font-size: 15px; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-/* Full /metrics exposition: folded by default, monospace, capped height. */
-.npu-metrics-all { margin-top: 4px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
-.npu-metrics-all > summary { padding: 6px 12px; color: var(--dsw-alias-label-secondary); font-size: 12px; cursor: pointer; user-select: none; }
-.npu-metrics-all > summary:hover { color: var(--dsw-alias-label-primary); }
-.npu-metrics-all > summary:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: -2px; border-radius: 8px; }
-.npu-metrics-raw { max-height: 260px; margin: 0 12px; padding: 0 0 8px; overflow: auto; color: var(--dsw-alias-label-secondary); font-family: var(--dsw-font-family-mono, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace); font-size: 11.5px; line-height: 1.5; white-space: pre; font-variant-numeric: tabular-nums; }
-.npu-metrics-more { padding: 0 12px 8px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11.5px; }
-.npu-svc-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; }
+/* SGLang service section — flat, borderless container matching cluster sections */
+.npu-buffer { width: 100%; max-width: 1440px; margin: 28px auto 0; display: flex; flex-direction: column; gap: 12px; }
+.npu-buffer-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding-bottom: 6px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+.npu-buffer-head-left { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
+.npu-buffer-title { margin: 0; color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 600; }
+.npu-buffer-hint { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.npu-svc-form { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; }
 .npu-svc-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.npu-svc { flex: none; display: inline-flex; align-items: center; justify-content: center; height: 32px; min-width: 84px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-button-elevated-fill); color: var(--dsw-alias-label-primary); border-radius: var(--dsw-radius-md, 6px); padding: 0 12px; font: inherit; font-size: 12.5px; line-height: 1; cursor: pointer; white-space: nowrap; }
+.npu-svc:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.npu-svc.warn { border-color: color-mix(in oklch, var(--npu-amber) 45%, var(--dsw-alias-border-l2)); background: transparent; color: var(--npu-amber-text); }
+.npu-svc.warn:hover { background: color-mix(in oklch, var(--npu-amber) 12%, transparent); }
+.npu-svc:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
+.npu-svc:disabled { cursor: progress; color: var(--dsw-alias-label-secondary); border-color: var(--dsw-alias-border-l1); background: transparent; }
 .npu-svc-field { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .npu-svc-label { flex: none; color: var(--dsw-alias-label-secondary); white-space: nowrap; font-size: 12.5px; }
 .npu-combo { position: relative; display: inline-flex; align-items: center; min-width: 0; }
-.npu-svc-input { width: 224px; min-height: 30px; padding: 4px 30px 4px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.npu-svc-input-key { width: 176px; }
+.npu-svc-input { width: 224px; height: 32px; padding: 0 28px 0 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 6px); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.npu-svc-input-key { width: 164px; }
 .npu-svc-input::placeholder { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
 .npu-svc-input:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; border-color: transparent; }
-.npu-combo-toggle { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.npu-combo-toggle { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .npu-combo-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .npu-combo-toggle:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 1px; }
 .npu-combo-toggle.open svg { transform: rotate(180deg); }
 .npu-combo-toggle svg { transition: transform .15s ease; }
 @media (prefers-reduced-motion: reduce) { .npu-combo-toggle svg { transition: none; } }
-.npu-menu { position: absolute; z-index: 200; top: calc(100% + 3px); left: 0; min-width: 100%; max-width: min(360px, 85vw); max-height: 240px; overflow: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 8px); background: var(--dsw-alias-bg-layer-1); box-shadow: 0 6px 18px oklch(0% 0 0 / 16%); }
+.npu-menu { position: absolute; z-index: 200; top: calc(100% + 4px); left: 0; min-width: 100%; max-width: min(360px, 85vw); max-height: 240px; overflow: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md, 6px); background: var(--dsw-alias-bg-layer-1); box-shadow: 0 6px 18px oklch(0% 0 0 / 14%); scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l2) transparent; }
 .npu-menu-item { margin: 0; padding: 0; }
-.npu-menu-group { padding: 5px 8px 3px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11px; font-weight: 600; letter-spacing: .02em; }
-.npu-menu-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; }
+.npu-menu-group { padding: 5px 8px 3px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11px; font-weight: 500; }
+.npu-menu-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; }
 .npu-menu-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.npu-menu-btn[aria-selected="true"] { color: var(--npu-accent-text); font-weight: 600; }
-.npu-menu-sub { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11px; font-weight: 400; }
+.npu-menu-btn[aria-selected="true"] { color: var(--npu-accent-text); background: color-mix(in oklch, var(--npu-blue) 10%, transparent); }
+.npu-menu-sub { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11.5px; }
 .npu-menu-empty { padding: 7px 8px; color: var(--dsw-alias-label-secondary); font-size: 12.5px; }
+.npu-buffer-body { display: flex; flex-direction: column; gap: 16px; padding-top: 4px; }
+.npu-buffer-empty { padding: 6px 0; color: var(--dsw-alias-label-secondary); font-size: 12.5px; }
+.npu-buffer-group { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.npu-buffer-group + .npu-buffer-group { padding-top: 16px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.npu-buffer-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 14px 28px; align-items: start; }
+.npu-buffer-sec { min-width: 0; }
+.npu-buffer-sec-title { margin-bottom: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 600; }
+.npu-buffer-host { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+.npu-buffer-host-main { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+.npu-buffer-host-meta { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; color: var(--dsw-alias-label-secondary); font-weight: 400; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.npu-method-text { color: var(--dsw-alias-label-secondary); font-family: var(--npu-mono); font-size: 11.5px; font-weight: 400; }
+.npu-buffer-node-err { color: var(--dsw-alias-state-error-primary); font-size: 12.5px; overflow-wrap: anywhere; }
+.npu-buffer-ok { color: var(--npu-green-text); font-size: 12.5px; overflow-wrap: anywhere; }
+.npu-buffer-kv { display: grid; grid-template-columns: max-content 1fr; gap: 3px 16px; margin: 0; padding: 0; border: 0; background: transparent; font-size: 12.5px; line-height: 1.5; }
+.npu-buffer-kv > dt { color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.npu-buffer-kv > dd { margin: 0; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.npu-buffer-kv > dd.mono { font-family: var(--npu-mono); font-size: 12px; }
+.npu-buffer-kv > dd.sec { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.npu-inline-items { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.npu-metrics-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px 16px; }
+.npu-metric-item { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.npu-metric-item-k { color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.npu-metric-item-v { color: var(--dsw-alias-label-primary); font-size: 15px; font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.npu-metrics-all { border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 6px; }
+.npu-metrics-all > summary { display: block; width: 100%; padding: 4px 0; color: var(--dsw-alias-label-secondary); font-size: 12px; cursor: pointer; user-select: none; }
+.npu-metrics-all > summary:hover { color: var(--dsw-alias-label-primary); }
+.npu-metrics-all > summary:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; border-radius: 4px; }
+.npu-metrics-raw { max-height: 260px; margin: 4px 0 0; padding: 8px 0; overflow: auto; color: var(--dsw-alias-label-secondary); font-family: var(--npu-mono); font-size: 11.5px; line-height: 1.5; white-space: pre; font-variant-numeric: tabular-nums; scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l2) transparent; }
+.npu-link-btn { align-self: flex-start; padding: 2px 0; border: 0; background: transparent; color: var(--npu-accent-text); font: inherit; font-size: 12px; cursor: pointer; }
+.npu-link-btn:hover { text-decoration: underline; }
+.npu-link-btn:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary)); outline-offset: 2px; border-radius: 3px; }
 @media (max-width: 640px) { .npu-buffer-kv { grid-template-columns: 1fr; } .npu-buffer-sections { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) { .npu-svc-field { flex: 1 1 100%; } .npu-combo { flex: 1 1 auto; } .npu-svc-input, .npu-svc-input-key { width: 100%; } }
-@media (max-width: 640px) { .npu-head { align-items: center; gap: 8px 12px; padding-bottom: 10px; } .npu-title { white-space: normal; } .npu-cluster-hosts { grid-template-columns: minmax(0, 1fr); gap: 10px; } .npu-track { height: 56px; } }
+@media (max-width: 640px) { .npu-head { align-items: center; gap: 8px 12px; padding-bottom: 10px; } .npu-title { white-space: normal; } .npu-cluster-hosts, .npu-skeleton-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; } }
 `
 
     function clampPercent(value) {
@@ -789,15 +720,6 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
       return `color-mix(in oklch, var(--npu-blue) ${strength}%, var(--dsw-alias-bg-layer-1))`
     }
 
-    // Percentages are bold and shift along a theme-safe blue ramp with load.
-    function metricStyle(percent) {
-      const p = Math.round(clampPercent(percent))
-      return {
-        color: `color-mix(in oklch, var(--npu-metric-hi) ${p}%, var(--npu-metric-lo))`,
-        fontWeight: 600,
-      }
-    }
-
     function summarizeChips(chips) {
       let aicoreSum = 0
       let aicoreMax = 0
@@ -980,13 +902,14 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
       return 'error'
     }
 
-    function ClusterGroup({ cluster, clusterMeta, hosts, t, scanning, active, refreshing, onRefresh, onRefreshCluster }) {
+    function ClusterGroup({ cluster, clusterMeta, hosts, t, scanning, pageRunning, active, refreshing, onRefresh, onRefreshCluster }) {
       const total = hosts.length
       const ok = hosts.filter((host) => host.ok).length
       const status = deriveClusterStatus(hosts, clusterMeta)
       const vpnOffline = status === 'vpn_offline'
       const proxyError = status === 'proxy_error'
       const allError = status === 'error'
+      const isPageRunning = pageRunning === undefined ? Boolean(scanning) : Boolean(pageRunning)
       const memberIds = hosts.map((host) => String(host.id))
       const activeCount = scanning && Array.isArray(active)
         ? memberIds.filter((id) => active.includes(id)).length
@@ -1007,12 +930,12 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
             : (proxyError || allError)
               ? 'npu-cluster-state err'
               : 'npu-cluster-state'
-      const baseStateLabel = vpnOffline
+      const stateLabel = vpnOffline
         ? t('clusterOffline')
         : proxyError
           ? t('clusterProxyError')
           : t('clusterOnline', { ok, total })
-      const stateLabel = allStale ? t('clusterPaused', { state: baseStateLabel }) : baseStateLabel
+      const showClusterPaused = allStale && isPageRunning
       const clusterBusy = memberIds.length > 0 && memberIds.every((id) => refreshing.includes(id))
       const cLabel = clusterLabel(t, cluster)
       const clusterClass = ['npu-cluster', vpnOffline ? 'offline' : '', allStale ? 'stale' : ''].filter(Boolean).join(' ')
@@ -1021,6 +944,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
         h('div', { className: 'npu-cluster-head', title: clusterTitle(t, cluster) },
           h('span', { className: 'npu-cluster-name' }, cLabel),
           h('span', { className: stateClass }, stateLabel),
+          showClusterPaused ? h('span', { className: 'npu-stale-label' }, t('paused')) : null,
           onRefreshCluster && memberIds.length > 0
             ? h('button', {
               type: 'button',
@@ -1030,7 +954,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
               'aria-busy': clusterBusy ? 'true' : undefined,
               title: t('refreshClusterTitle', { cluster: cLabel }),
               'aria-label': t('refreshClusterTitle', { cluster: cLabel }),
-            }, h(RefreshIcon), t('refreshCluster'))
+            }, h(RefreshIcon), t('refreshCluster', { cluster: cLabel }))
             : null,
         ),
         hint || compactOffline
@@ -1061,29 +985,31 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
               const id = String(host.id)
               const cardScanning = scanning && Array.isArray(active) && active.includes(id)
               const cardBusy = refreshing.includes(id)
+              const cardStale = !cardScanning && !cardBusy
               return h(HostCard, {
                 key: id,
                 host,
                 t,
                 scanning: cardScanning,
                 busy: cardBusy,
-                stale: !cardScanning && !cardBusy,
+                stale: cardStale,
+                showPausedLabel: cardStale && isPageRunning,
                 onRefresh,
               })
             })),
       )
     }
 
-    function HostCard({ host, t, scanning, busy, stale, onRefresh }) {
+    function HostCard({ host, t, scanning, busy, stale, showPausedLabel, onRefresh }) {
       const label = host.label || host.id
       const isStale = stale === undefined ? (!scanning && !busy) : Boolean(stale)
       const updatedTime = formatClockTime(host.updatedAt)
       const cardClass = ['npu-host', scanning ? 'loading' : '', busy ? 'refreshing' : '', isStale ? 'stale' : ''].filter(Boolean).join(' ')
       const refreshTitle = t('refreshNodeTitle', { host: label })
       const refreshLabel = busy ? `${t('refreshingNode')} ${label}` : refreshTitle
-      const pausedBadge = isStale
+      const pausedLabel = showPausedLabel
         ? h('span', {
-          className: 'npu-stale-badge',
+          className: 'npu-stale-label',
           title: updatedTime ? t('lastUpdatedAt', { time: updatedTime }) : t('stoppedTimeout'),
         }, t('paused'))
         : null
@@ -1105,7 +1031,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
             h('div', { className: 'npu-host-top' },
               h('span', { className: 'npu-dot err' }),
               h('span', { className: 'npu-name' }, label),
-              pausedBadge,
+              pausedLabel,
             ),
             refreshButton,
           ),
@@ -1121,24 +1047,26 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
         : summary.hbmPct
       const workloads = Array.isArray(host.workloads) ? host.workloads : null
       const hostMetaTitle = [
-        updatedTime ? t('updatedAt', { time: updatedTime }) : null,
+        updatedTime ? t('lastUpdatedAt', { time: updatedTime }) : null,
         Number.isFinite(summary.tempMax) ? `${summary.tempMax}°C max` : null,
         Number.isFinite(summary.powerSum) ? `${Math.round(summary.powerSum)}W` : null,
-      ].filter(Boolean).join(' · ') || undefined
+      ].filter(Boolean).join(', ') || undefined
 
       return h('section', { className: cardClass, 'aria-label': label },
         h('div', { className: 'npu-host-head' },
           h('div', { className: 'npu-host-top', title: hostMetaTitle },
             h('span', { className: 'npu-dot' }),
             h('span', { className: 'npu-name' }, label),
-            pausedBadge,
+            pausedLabel,
           ),
           h('div', { className: 'npu-host-actions' },
             h('div', { className: 'npu-metrics' },
-              h('span', { style: metricStyle(summary.aicoreAvg) },
-                `${t('aicore')} ${formatPercent(summary.aicoreAvg)}`),
-              h('span', { style: metricStyle(hbmPct), title: formatPair(summary.hbmUsed, summary.hbmTotal) },
-                `${t('hbm')} ${formatPercent(hbmPct)}`),
+              h('span', { className: 'npu-metric' },
+                h('span', { className: 'npu-metric-k' }, t('aicore')),
+                h('span', { className: 'npu-metric-v' }, formatPercent(summary.aicoreAvg))),
+              h('span', { className: 'npu-metric', title: formatPair(summary.hbmUsed, summary.hbmTotal) },
+                h('span', { className: 'npu-metric-k' }, t('hbm')),
+                h('span', { className: 'npu-metric-v' }, formatPercent(hbmPct))),
             ),
             refreshButton,
           ),
@@ -1150,7 +1078,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
             : 0
           // Flat device numbering = Phy-ID: card N's two dies are 2N and 2N+1 (7/0 -> 14).
           const chipLabel = t('chip', { chip: String(chip.chip) })
-          const title = `${chipLabel} · ${t('aicore')} ${formatPercent(aicore)} · ${t('hbm')} ${formatPair(chip.hbmUsed, chip.hbmTotal)} (${formatPercent(hbmPercent)})`
+          const title = `${chipLabel}, ${t('aicore')} ${formatPercent(aicore)}, ${t('hbm')} ${formatPair(chip.hbmUsed, chip.hbmTotal)} (${formatPercent(hbmPercent)})`
 
           return h('span', {
             key: `${chip.npu === null || chip.npu === undefined ? 'c' : chip.npu}-${chip.chip}`,
@@ -1184,22 +1112,21 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
             h('div', { className: 'npu-tag warn' }, t('workloadUnknown')))
           : workloads.length > 0
             ? h('div', { className: 'npu-tags' }, workloads.map((w, i) => {
-              // `w.model` is the weights directory name (the container path is
-              // resolved through its bind mount), which is what identifies the
-              // deployment; the tooltip adds the served name and the full path.
-              const caption = w.container ? `${w.container} · ${w.model}` : w.model
-              const detail = [caption]
+              const detail = [w.model]
+              if (w.container) detail.push(w.container)
               if (w.servedName) detail.push(`${t('svcServedName')} ${w.servedName}`)
               if (w.modelPath) detail.push(w.modelPath)
               return h('div', {
                 key: `${w.container || ''}|${w.model}|${i}`,
                 className: 'npu-tag',
-                title: detail.join(' · '),
+                title: detail.join(', '),
               },
-              h('div', { className: 'npu-tag-name' }, caption),
+              h('div', { className: 'npu-tag-head' },
+                h('span', { className: 'npu-tag-model' }, w.model),
+                w.container ? h('span', { className: 'npu-tag-container' }, w.container) : null),
               Number.isFinite(w.pid) || Number.isFinite(w.minutes)
                 ? h('div', { className: 'npu-pid' },
-                  Number.isFinite(w.pid) ? h('span', null, `PID ${w.pid}`) : null,
+                  Number.isFinite(w.pid) ? h('span', { className: 'npu-mono' }, `PID ${w.pid}`) : null,
                   Number.isFinite(w.minutes)
                     ? h('span', null, t('uptime', { time: formatUptime(w.minutes) }))
                     : null,
@@ -1231,6 +1158,15 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
           rows.push(h('dd', { key: `${field.key}-v`, className: 'sec' }, field.combine()))
           continue
         }
+        if (field.items) {
+          if (field.items.length === 0) continue
+          const label = typeof field.term === 'string' ? t(field.term) : field.term
+          rows.push(h('dt', { key: `${label}-t` }, label))
+          rows.push(h('dd', { key: `${label}-d` },
+            h('div', { className: 'npu-inline-items' },
+              field.items.map((text, idx) => h('span', { key: idx }, text)))))
+          continue
+        }
         if (field.value === null || field.value === undefined || field.value === '') continue
         rows.push(...BufferField({ term: field.term, value: field.value, t, mono: field.mono }))
       }
@@ -1242,27 +1178,24 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
 
     // Renders the parsed /server_info, /metrics, or /flush_cache result into the output buffer.
     function BufferNode({ result, t }) {
+      const [expandedRaw, setExpandedRaw] = React.useState(false)
       const label = `${result.ip || '?'}:${result.port == null ? '' : result.port}`
       const when = formatClockTime(result.queryAt)
       const makeHead = (method, meta) => h('div', { className: 'npu-buffer-host', title: label },
         h('div', { className: 'npu-buffer-host-main' },
-          h('span', null, label),
-          h('span', { className: 'npu-method-badge' }, method)),
+          h('span', { className: 'npu-mono' }, label),
+          h('span', { className: 'npu-method-text' }, method)),
         h('div', { className: 'npu-buffer-host-meta' },
           ...(Array.isArray(meta) ? meta.filter(Boolean) : []),
           when ? h('span', null, when) : null))
 
-      // A /metrics entry keeps a compact gauge grid plus the folded exposition.
+      // A /metrics entry keeps a borderless gauge grid plus the folded exposition.
       if (result.kind === 'metrics') {
         const ok = result.ok === true
         const data = result.data || {}
         const families = Array.isArray(data.families) ? data.families : []
         const summary = data.summary || {}
-        const sampleCount = families.reduce(
-          (total, family) => total + (Array.isArray(family.samples) ? family.samples.length : 0),
-          0,
-        )
-        const head = makeHead('GET /metrics', [ok ? h('span', null, `${t('svcMetricsSamples', { count: sampleCount })}`) : null])
+        const head = makeHead('GET /metrics')
         if (!ok) {
           return h('div', { className: 'npu-buffer-group' }, head,
             h('div', { className: 'npu-buffer-node-err', role: 'alert' }, result.error))
@@ -1283,7 +1216,6 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
           { term: 'mItl', value: formatMetricLatency(summary.itl_seconds) },
           { term: 'mE2e', value: formatMetricLatency(summary.e2e_seconds) },
         ].filter((field) => field.value !== null && field.value !== undefined && field.value !== '')
-        // The full exposition stays available but folded, so the buffer stays short.
         const lines = []
         for (const family of families) {
           for (const sample of Array.isArray(family.samples) ? family.samples : []) {
@@ -1295,22 +1227,28 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
             lines.push(`${family.name}${labelText} ${sample.value}`)
           }
         }
-        const shown = lines.slice(0, METRICS_MAX_LINES)
-        const hidden = lines.length - shown.length
+        const shown = expandedRaw ? lines : lines.slice(0, METRICS_MAX_LINES)
+        const hidden = lines.length - METRICS_MAX_LINES
         return h('div', { className: 'npu-buffer-group' },
           head,
           keyFields.length > 0
             ? h('div', { className: 'npu-buffer-sec' },
               h('div', { className: 'npu-buffer-sec-title' }, t('svcMetricsRuntime')),
               h('div', { className: 'npu-metrics-grid' },
-                keyFields.map((field) => h('div', { key: field.term, className: 'npu-metric-tile' },
-                  h('span', { className: 'npu-metric-k', title: t(field.term) }, t(field.term)),
-                  h('span', { className: 'npu-metric-v' }, displayValue(field.value))))))
+                keyFields.map((field) => h('div', { key: field.term, className: 'npu-metric-item' },
+                  h('span', { className: 'npu-metric-item-k', title: t(field.term) }, t(field.term)),
+                  h('span', { className: 'npu-metric-item-v' }, displayValue(field.value))))))
             : null,
           h('details', { className: 'npu-metrics-all' },
             h('summary', null, t('svcMetricsAll', { count: families.length })),
             h('div', { className: 'npu-metrics-raw' }, shown.join('\n')),
-            hidden > 0 ? h('div', { className: 'npu-metrics-more' }, t('svcMetricsMore', { count: hidden })) : null),
+            hidden > 0
+              ? h('button', {
+                type: 'button',
+                className: 'npu-link-btn',
+                onClick: () => setExpandedRaw((prev) => !prev),
+              }, expandedRaw ? t('svcShowLess') : t('svcShowMore', { count: hidden }))
+              : null),
         )
       }
       // A /flush_cache entry is reported as a short status line, not a field list.
@@ -1333,7 +1271,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
       const internal = summarizeInternalStates(info.internal_states)
       const card0 = info.internal_state_card0 || null
       const startup = info.startup_time || null
-      const card0Text = card0
+      const card0Items = card0
         ? [
             card0.last_gen_throughput != null ? `gen ${card0.last_gen_throughput} tok/s` : null,
             card0.effective_max_running_requests != null ? `max_req ${card0.effective_max_running_requests}` : null,
@@ -1342,16 +1280,16 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
             card0.memory_kvcache != null ? `kv ${card0.memory_kvcache}GB` : null,
             card0.memory_startup_available != null ? `free ${card0.memory_startup_available}GB` : null,
             card0.token_capacity != null ? `cap ${card0.token_capacity}` : null,
-          ].filter(Boolean).join(' · ') || null
-        : null
-      const startupText = startup
+          ].filter(Boolean)
+        : []
+      const startupItems = startup
         ? [
             startup.load_weight != null ? `weights ${startup.load_weight.toFixed(1)}s` : null,
             startup.kv_cache_allocation != null ? `kv ${startup.kv_cache_allocation.toFixed(1)}s` : null,
             startup.scheduler_e2e != null ? `scheduler ${startup.scheduler_e2e.toFixed(1)}s` : null,
             startup.tokenizer_e2e != null ? `tokenizer ${startup.tokenizer_e2e.toFixed(1)}s` : null,
-          ].filter(Boolean).join(' · ') || null
-        : null
+          ].filter(Boolean)
+        : []
       const hasParallel = info.tp_size != null || info.pp_size != null || info.dp_size != null
       const sections = [
         BufferSection({
@@ -1366,7 +1304,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
             { term: 'svcKvDtype', value: info.kv_cache_dtype },
             { term: 'svcContextLen', value: info.context_length },
             { term: 'svcDevice', value: info.device },
-            { term: 'svcHostPort', value: info.host != null || info.port != null ? `${displayValue(info.host)}:${displayValue(info.port)}` : null },
+            { term: 'svcHostPort', value: info.host != null || info.port != null ? `${displayValue(info.host)}:${displayValue(info.port)}` : null, mono: true },
             { term: 'svcWeightVer', value: info.weight_version },
             { term: 'svcUptime', value: info.uptime_seconds == null ? null : formatDurationSeconds(info.uptime_seconds) },
           ],
@@ -1439,8 +1377,8 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
           t,
           fields: [
             { term: 'svcInternal', value: internal },
-            { term: 'svcCard0', value: card0Text },
-            { term: 'svcStartup', value: startupText },
+            { term: 'svcCard0', items: card0Items },
+            { term: 'svcStartup', items: startupItems },
             { term: 'svcMetrics', value: info.enable_metrics },
             { term: 'svcWatchdog', value: info.watchdog_timeout },
           ],
@@ -1457,9 +1395,8 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
       )
     }
 
-    // The output buffer region pinned below the host cards. It hosts the
-    // query controls (host/port inputs + query buttons) and the append-only
-    // history of shaped results, newest first.
+    // SGLang service section below the host cards. Hosts the query controls
+    // and the newest-first history of results (capped with "Show more").
     function ServiceConfigBuffer({
       state, hosts, target, recents, adminKey, keyRecents, t, onTarget, onAdminKey, onQuery, onMetrics, onFlush, onClear,
     }) {
@@ -1467,12 +1404,12 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
       const flushing = state.flushing === true
       const metricsBusy = state.metricsLoading === true
       const [open, setOpen] = React.useState(false)
+      const [showAllHistory, setShowAllHistory] = React.useState(false)
       const wrapRef = React.useRef(null)
       useDismissable(open, wrapRef, setOpen)
 
       // Mirror the Host's on-node single-curl command so the tooltip is what runs.
       const parsedTarget = parseTarget(target)
-      // An empty IP is resolved on the host to the first configured node.
       const targetHost = parsedTarget.ip || '<node>'
       const queryUrl = `http://${targetHost}:${parsedTarget.port}/server_info`
       const describeQuery = () =>
@@ -1655,49 +1592,66 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
         h('div', { className: 'npu-svc-actions' },
           h('button', {
             type: 'button',
-            className: busy ? 'npu-svc loading' : 'npu-svc',
+            className: 'npu-svc',
             onClick: onQuery,
             disabled: busy || metricsBusy,
             'aria-busy': busy ? 'true' : undefined,
             title: describeQuery(),
-          }, busy ? t('svcBusy') : '/server_info'),
+          }, busy ? t('svcBusy') : t('svcActionInfo')),
           h('button', {
             type: 'button',
-            className: metricsBusy ? 'npu-svc loading' : 'npu-svc',
+            className: 'npu-svc',
             onClick: onMetrics,
             disabled: metricsBusy || busy,
             'aria-busy': metricsBusy ? 'true' : undefined,
             title: describeMetrics(),
-          }, metricsBusy ? t('svcBusy') : '/metrics'),
+          }, metricsBusy ? t('svcBusy') : t('svcActionMetrics')),
           h('button', {
             type: 'button',
-            className: flushing ? 'npu-svc warn loading' : 'npu-svc warn',
+            className: 'npu-svc warn',
             onClick: onFlush,
             disabled: flushing || busy || metricsBusy,
             'aria-busy': flushing ? 'true' : undefined,
             title: t('svcFlushTitle'),
-          }, flushing ? t('svcFlushing') : '/flush_cache')),
+          }, flushing ? t('svcFlushing') : t('svcActionFlush'))),
       )
       const entries = Array.isArray(state.entries) ? state.entries : []
+      const visibleEntries = showAllHistory ? entries : entries.slice(0, HISTORY_INITIAL_VISIBLE)
+      const hiddenEntries = entries.length - HISTORY_INITIAL_VISIBLE
       const body = entries.length === 0
         ? h('div', { className: 'npu-buffer-empty' }, t('svcEmpty'))
-        : entries.map((entry, index) => h(BufferNode, { key: entry.key || `${entry.ip}:${entry.port}:${index}`, result: entry, t }))
+        : [
+            ...visibleEntries.map((entry, index) => h(BufferNode, { key: entry.key || `${entry.ip}:${entry.port}:${index}`, result: entry, t })),
+            hiddenEntries > 0
+              ? h('button', {
+                key: 'history-more',
+                type: 'button',
+                className: 'npu-link-btn',
+                onClick: () => setShowAllHistory((prev) => !prev),
+              }, showAllHistory ? t('svcShowLess') : t('svcShowMore', { count: hiddenEntries }))
+              : null,
+          ]
       return h('section', { className: 'npu-buffer', 'aria-label': t('svcBufferTitle') },
         h('div', { className: 'npu-buffer-head' },
           h('div', { className: 'npu-buffer-head-left' },
             h('span', { className: 'npu-buffer-title' }, t('svcBufferTitle')),
-            h('span', { className: 'npu-buffer-hint', 'aria-live': 'polite' },
-              busy ? t('svcLoading') : metricsBusy ? t('svcMetricsLoading') : entries.length > 0 ? t('svcHistoryCount', { count: entries.length }) : '')),
+            busy || metricsBusy
+              ? h('span', { className: 'npu-buffer-hint', 'aria-live': 'polite' },
+                busy ? t('svcLoading') : t('svcMetricsLoading'))
+              : null),
           entries.length > 0
             ? h('button', {
               type: 'button',
               className: 'npu-btn',
-              onClick: onClear,
+              onClick: () => {
+                setShowAllHistory(false)
+                onClear()
+              },
               title: t('svcClear'),
               'aria-label': t('svcClear'),
             }, t('svcClear'))
             : null),
-        h('div', { className: 'npu-svc-bar' }, controls),
+        controls,
         h('div', { className: 'npu-buffer-body' }, body),
       )
     }
@@ -2508,14 +2462,13 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
             : ''
         const announcement = running ? t('started') : stoppedLabel
         const headStatus = stoppedLabel
-          ? h('span', { className: 'npu-session-state', 'aria-hidden': 'true' },
-            h('span', { className: 'npu-head-dot paused' }),
-            snapshotTime ? `${stoppedLabel} · ${snapshotTime}` : stoppedLabel)
-          : running && snapshotTime
-            ? h('span', { className: 'npu-session-state', 'aria-hidden': 'true' },
-              h('span', { className: 'npu-head-dot' }),
-              t('updatedAt', { time: snapshotTime }))
-            : null
+          ? [
+              h('span', { key: 'st', className: 'npu-session-state', 'aria-hidden': 'true' }, stoppedLabel),
+              snapshotTime
+                ? h('span', { key: 'tm', className: 'npu-session-time', 'aria-hidden': 'true' }, snapshotTime)
+                : null,
+            ]
+          : null
 
         // Mount counts as one entry; later entries come from the page becoming
         // visible again. Hidden pages are never entered in between, so an entry
@@ -2576,11 +2529,17 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
               : null) : null,
           h('div', { className: 'npu-body' },
             h('div', { className: 'npu-body-inner' },
-              running && !snapshot && !error ? h('div', { className: 'npu-loading' }, t('loading')) : null,
+              running && !snapshot && !error
+                ? h('div', { className: 'npu-skeleton-grid', 'aria-busy': 'true', 'aria-label': t('started') },
+                  [0, 1].map((idx) => h('div', { key: idx, className: 'npu-skeleton-card' },
+                    h('div', { className: 'npu-skeleton-row' },
+                      h('span', { className: 'npu-skeleton-bar', style: { width: '120px' } }),
+                      h('span', { className: 'npu-skeleton-bar', style: { width: '140px' } })),
+                    h('div', { className: 'npu-skeleton-chart' }))))
+                : null,
               hosts.length > 0
                 ? h('div', {
                   className: 'npu-hosts',
-                  style: { '--npu-refresh-duration': `${POLL_MS}ms` },
                 },
                   clusterOrder(hosts)
                     .map((cluster) => ({
@@ -2597,6 +2556,7 @@ body[data-ds-dark-theme] .npu-mon { --npu-accent-text: oklch(76% 0.1 250); --npu
                       clusterMeta: group.clusterMeta,
                       hosts: group.list,
                       scanning: running,
+                      pageRunning: running,
                       active: activeIds,
                       refreshing,
                       onRefresh: monitor.refreshNode,
